@@ -1,7 +1,7 @@
 # 여담(旅談) Backend Wiki
 
 ### [서비스 바로가기](여기에_서비스_URL_삽입)
-[Backend Repository](여기에_백엔드_레포_URL_삽입)
+[Backend Repository](https://github.com/100-hours-a-week/KTB4-2nd-BE)
 
 <br />
 
@@ -19,8 +19,8 @@
 ## 개발 일정
 | 기간 | 주요 작업 |
 |------|-------------|
-| 08/24 ~ | 작업 내용 |
-| MM/DD ~ | 작업 내용 |
+| 08/24 ~ 08/30 | 기획 |
+| 08/31 ~ | 작업 내용 |
 | MM/DD ~ | 작업 내용 |
 
 <br />
