@@ -112,6 +112,7 @@ deploy | 배포 설정이나 배포 작업을 변경할 때 사용합니다.
 feature/12-photo-upload
 feature/18-exif-parsing
 <!-- notionvc: template-id-placeholder -->
+```
 
 <br />
 
