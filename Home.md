@@ -35,12 +35,12 @@
 
 | 이름 | 역할 | 주요 업무 |
 |------------------|------|------------|
-| 이름 hazel.kim | 프론트엔드 | - |
-| 이름 miles.lim | 백엔드 | - |
-| 이름 jayden.kim | 백엔드 | - |
-| 이름 leo.lee | 클라우드 | - |
-| 이름 kael.choi | AI | - |
-| 이름 grant.kim | AI | - |
+| hazel.kim | 프론트엔드 | - |
+| miles.lim | 백엔드 | - |
+| jayden.kim | 백엔드 | - |
+| leo.lee | 클라우드 | - |
+| kael.choi | AI | - |
+| grant.kim | AI | - |
 
 <br>
 
