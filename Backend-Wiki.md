@@ -150,9 +150,9 @@ feature/18-exif-parsing
 
 ### CI/CD 파이프라인
 
-- **CI:** PR 생성 시 GitHub Actions에서 빌드 · CheckStyle · 테스트(JaCoCo) · SonarQube 검사를 자동 실행하고, 통과해야 병합 가능하도록 구성 (컨벤션 룰의 "CI 검사 통과 후 병합"과 연결)
+- **CI:** PR 생성 시 GitHub Actions에서 빌드 · CheckStyle · 테스트(JaCoCo) · SonarQube 검사를 자동 실행하고, 통과해야 병합 가능하도록 구성
 - **CD:** develop 병합 시 개발 환경에 자동 배포, main 병합 시 운영 환경에 배포하는 흐름을 구성
-- **배포 방식:** Docker 이미지 빌드 → 레지스트리 푸시 → 배포 (무중단 배포 여부는 추후 결정)
+- **배포 방식:** Docker 이미지 빌드 → 레지스트리 푸시 → 배포
 
 <br />
 
