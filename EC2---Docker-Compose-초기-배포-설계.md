@@ -324,11 +324,13 @@ Host에 직접 배포할 수도 있지만 Cloud 담당자 한 명이 Node/Java �
 
 **Nginx - Host 실행**
 
-여담은 Frontend/Backend를 배포하기 전에 새 업로드를 차단하고, 진행 중인 업로드가 끝날 때까지 기다립니다. 이 과정에서도 사용자에게 업로드 차단이나 점검 상태를 응답하려면 외부 진입점은 애플리케이션 교체와 별도로 유지되어야 합니다.
+여담의 장시간 업로드를 보호하려면 배포 전에 새로운 업로드 세션을 차단하고, 기존 Frontend/Backend를 유지한 채 진행 중인 업로드가 끝날 때까지 기다려야 합니다. 이 절차는 Nginx의 실행 방식과 관계없이 필요하므로 업로드 보호만을 위해 Nginx를 컨테이너화할 이유는 크지 않다고 판단했습니다.
 
-Nginx를 별도 Container로 분리해도 같은 구성을 만들 수 있습니다. 다만 V1은 App EC2가 한 대이고 Nginx 설정 변경도 Frontend/Backend보다 적으므로, Nginx Image와 별도 Compose 수명 주기를 추가해 얻는 효과가 크지 않다고 보았습니다. Host의 systemd에서 실행하면 Docker Daemon이나 App Compose를 재시작하는 동안에도 외부 진입점을 유지할 수 있습니다.
+V1은 App EC2가 한 대이고 Nginx를 여러 서버에 복제하거나 자주 교체할 계획도 없습니다. 업로드 경로/용량/Timeout 설정은 `KTB4-2nd-Cloud`에서 버전 관리할 수 있으므로 Host 실행에서도 필요한 설정을 재현할 수 있습니다.
 
-> **결정:** Nginx는 Host에서 실행합니다. 별도의 Package/설정 관리 부담은 감수합니다.
+Nginx를 Container로 운영하면 애플리케이션과 실행 방식을 통일할 수 있지만, Nginx Image/Volume/인증서 갱신까지 Compose 운영 범위에 포함됩니다. 출시 일정이 짧고 Cloud 담당자가 한 명인 V1에서는 형식 통일보다 외부 진입점과 인증서 구성을 빠르게 완성하는 쪽을 우선했습니다.
+
+> **결정:** Nginx는 App EC2의 Host에서 systemd로 실행합니다. Compose와 systemd를 함께 관리해야 하는 부담과 Host Package 관리 필요성은 감수합니다.
 
 **MySQL - Host 실행**
 
