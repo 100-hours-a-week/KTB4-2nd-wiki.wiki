@@ -303,7 +303,17 @@ Cloud CI는 FE/BE/AI Image와 Digest가 모두 존재하는지, 승인한 GHCR �
 
 이어 Tag와 Digest가 같은 Image를 가리키는지, 해당 Image가 `linux/amd64`를 지원하고 Cloud Runner에서 실제로 Pull되는지 확인합니다.
 
-Manifest/Compose/통합 테스트 코드가 함께 고정되는 Cloud Commit을 배포 후보 식별자로 사용하기로 했습니다. 초기에는 Cloud 담당자가 조합을 직접 선택하고, 이 작업이 피드백 반영의 병목이 되면 Image 생성 후 Manifest 변경 PR을 자동으로 만드는 방식을 검토할 예정입니다.
+Manifest/Compose/통합 테스트 코드가 함께 고정되는 Cloud Commit을 배포 후보 식별자로 사용하기로 했습니다.
+
+#### Image 조합 선택과 Manifest PR 책임
+
+Image 조합은 Cloud 담당자가 임의로 정하지 않고, 배포하려는 변경의 담당자가 제안하기로 했습니다.
+
+1. 변경 담당자는 각 저장소의 `main` Image Workflow 결과에서 SHA/Digest를 확인하고, 함께 배포해야 할 다른 저장소 Version을 관련 팀과 정합니다.
+2. 배포 요청자는 Cloud 저장소의 작업 브랜치에서 `deploy/image-versions.env`를 변경해 PR을 생성합니다. 여러 변경을 함께 배포한다면 하나의 Manifest PR에 묶습니다.
+3. Cloud CI가 Image와 조합을 검증하고, `cloud-ci-gate`를 통과한 PR이 병합되면 배포 후보로 확정합니다.
+
+Cloud 담당자는 Manifest PR을 모두 대신 생성하지 않고, Manifest 형식/통합 Workflow/Compose와 Host 설정을 관리합니다. 이를 통해 배포 후보 선택 권한과 Cloud 구성 관리 책임이 한 사람에게 집중되지 않도록 했습니다.
 
 ### 5.3 배포 후보와 운영 조합
 
@@ -515,4 +525,3 @@ PR/통합 CI는 임시 MySQL/테스트 저장 환경과 개인정보를 제거�
 외부 Action은 검토한 전체 Commit SHA로 고정하고 Version 갱신은 별도 PR로 반영하기로 했습니다. 이는 외부 Action에 실행 권한을 주면서 참조 코드가 임의로 바뀌는 범위를 줄이기 위한 판단입니다. ([GitHub Actions 보안 권고](https://docs.github.com/en/code-security/tutorials/secure-your-organization/protect-against-threats))
 
 `.env`와 인증 파일은 Commit하지 않습니다. 환경 변수 전체 값/인증 Header/사용자 메타데이터도 로그에 출력하지 않도록 했습니다. 실제 Secret이 Commit되면 병합 여부와 관계없이 즉시 폐기하고 교체합니다.
-
