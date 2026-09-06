@@ -25,7 +25,7 @@
 
 ### ⚙️ BACKEND
 - [[ERD 설계]]
-- [[API 설계]]
+- [API 설계](https://docs.google.com/spreadsheets/d/13IhFeN9ZCavfG4hxYZDnNN1g7B51MBfZYYTbvZ91xKU/edit?gid=1878554884#gid=1878554884)
 - [[기술 검토 및 스택 선정]]
 - [[프로젝트 도메인 테크스펙]]
 
