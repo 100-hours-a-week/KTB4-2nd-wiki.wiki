@@ -1,5 +1,5 @@
 > 선행 설계: [V1 초기 배포 아키텍처](./v1-initial-deployment-architecture.md) <br>
-> 선행 설계: [V1 CI 파이프라인 설계](./v1-cd-pipeline-design.md)
+> 선행 설계: [V1 CI 파이프라인 설계](./v1-ci-pipeline-design.md)
 
 ## 1. CD 도입 배경과 적용 범위
 
@@ -7,7 +7,7 @@
 
 여담은 초기 사용자 피드백을 짧은 주기로 반영할 예정이며, Frontend와 Backend는 App EC2, AI Worker는 Worker EC2에서 실행됩니다. Cloud 담당자가 서버마다 직접 명령을 실행하면 검증된 조합과 다른 Image를 선택하거나 App과 Worker의 적용 순서를 빠뜨릴 수 있습니다.
 
-사진 업로드는 평균 약 8분, 최대 약 20분 동안 이어집니다. 배포에는 Container 교체뿐 아니라 신규 업로드 차단, 진행 중인 요청 확인, 실행 상태 검증과 실패 복구가 함께 필요합니다.
+사진 업로드는 평균 약 8분, 최대 약 20분 동안 이어집니다. 따라서 Container 교체만 자동화하기보다 신규 업로드 차단, 진행 중인 요청 확인, 실행 상태 검증과 실패 복구를 하나의 배포 절차로 묶어야 한다고 보았습니다.
 
 > **CD 목표:** 선택한 Cloud Commit의 FE/BE/AI 조합을 두 EC2에 같은 절차로 반영하고, 실패하면 마지막 성공 조합으로 복구
 
@@ -15,7 +15,7 @@
 
 Cloud 통합 CI를 통과한 후보를 즉시 배포하면 진행 중인 사진 업로드와 겹칠 수 있습니다. 반대로 전체 배포를 Cloud 담당자의 수작업으로 남기면 초기 피드백 반영이 느려집니다.
 
-운영 배포 시점만 사람이 선택하고, 이후 준비, 교체, 검증과 복구는 Workflow가 수행하도록 했습니다. Cloud `main` 병합과 Image 생성은 운영 배포를 자동으로 시작하지 않습니다.
+두 위험을 함께 줄이기 위해 운영 배포 시점만 사람이 선택하고, 이후 준비, 교체, 검증과 복구는 Workflow가 수행하도록 했습니다. Cloud `main` 병합과 Image 생성은 운영 배포를 자동으로 시작하지 않습니다.
 
 ```text
 Cloud 통합 CI 통과 → 배포 후보 확정 → 배포 시점 선택
@@ -24,7 +24,7 @@ Cloud 통합 CI 통과 → 배포 후보 확정 → 배포 시점 선택
 
 ### 1.3 V1 CD 적용 범위
 
-V1에는 상시 Staging 서버를 추가하지 않습니다. 서비스 간 호환성은 Cloud CI의 임시 통합 환경에서 확인하고, CD는 검증된 후보를 운영 EC2에 반영하는 과정에 집중합니다.
+V1의 팀 규모와 비용에서는 상시 Staging 서버를 추가할 실익이 작다고 판단했습니다. 서비스 간 호환성은 Cloud CI의 임시 통합 환경에서 확인하고, CD는 검증된 후보를 운영 EC2에 반영하는 과정에 집중하기로 했습니다.
 
 | 포함 | 제외 |
 | --- | --- |
@@ -33,7 +33,7 @@ V1에는 상시 Staging 서버를 추가하지 않습니다. 서비스 간 호�
 | 업로드 Drain과 Worker의 현재 작업 종료 | AI 모델 품질과 처리 성능 평가 |
 | 운영 기동 확인과 이전 조합 복구 | 전체 사용자 시나리오 재실행 |
 
-MySQL Schema Migration은 포함하지만 MySQL Engine, Host 설정과 EBS 변경은 별도 유지보수 작업으로 분리합니다.
+MySQL Schema Migration은 CD에 포함하되 MySQL Engine, Host 설정과 EBS 변경은 별도 유지보수 작업으로 분리하기로 했습니다.
 
 <br>
 
@@ -41,7 +41,7 @@ MySQL Schema Migration은 포함하지만 MySQL Engine, Host 설정과 EBS 변�
 
 ### 2.1 배포 후보와 운영 조합
 
-Cloud `main`에는 검증된 후보가 계속 추가되지만 모든 후보가 운영에 배포되는 것은 아닙니다. 다음 상태를 구분하여 실패 후에도 실제 운영 조합을 확인할 수 있게 했습니다.
+Cloud `main`에는 검증된 후보가 계속 추가되지만 모든 후보가 운영에 배포되는 것은 아닙니다. 배포 후보와 실제 운영 상태가 섞이지 않도록 다음 네 상태를 구분하기로 했습니다.
 
 | 상태 | 기준 |
 | --- | --- |
@@ -50,7 +50,7 @@ Cloud `main`에는 검증된 후보가 계속 추가되지만 모든 후보가 �
 | 운영 조합 | 기본 검증 후 업로드를 다시 받는 Commit |
 | 이전 성공 조합 | 신규 배포 실패 시 복구할 Commit |
 
-Cloud `main`의 최신 Commit이 아니라 마지막으로 CD에 성공한 Commit을 운영 조합으로 봅니다.
+Cloud `main`의 최신 Commit이 아니라 마지막으로 CD에 성공한 Commit을 운영 조합으로 보기로 했습니다.
 
 새 Container 실행 후 Image Digest, App Health, Nginx 경로와 Worker Runtime Check가 모두 성공해야 운영 조합 기록을 변경하고 신규 업로드를 재개합니다. 검증이 실패하면 이전 운영 Commit을 유지하고 해당 조합으로 복구합니다.
 
@@ -77,7 +77,7 @@ flowchart TD
     O --> Q[복구 확인 후 신규 업로드 재개]
 ```
 
-저장소별 코드 검증과 서비스 통합 시나리오는 CI에서 끝냅니다. CD에서는 같은 테스트를 반복하지 않고 운영 설정으로 기동할 수 있는지만 확인합니다.
+저장소별 코드 검증과 서비스 통합 시나리오는 CI에서 끝내고, CD에서는 같은 테스트를 반복하지 않기로 했습니다. 운영에서는 선택한 Image가 실제 설정으로 기동되는지만 확인합니다.
 
 <br>
 
@@ -85,7 +85,7 @@ flowchart TD
 
 ### 3.1 Cloud Commit을 배포 단위로 선택
 
-FE/BE/AI의 변경 시점이 다르기 때문에 배포 단계에서 세 Image의 SHA와 Digest를 다시 입력하면 CI에서 검증한 조합과 달라질 수 있습니다. Cloud Commit에는 Image 매니페스트, Compose, Nginx와 배포 스크립트가 함께 고정됩니다.
+FE/BE/AI의 변경 시점이 다르기 때문에 배포 단계에서 세 Image의 SHA와 Digest를 다시 입력하면 CI에서 검증한 조합과 달라질 수 있습니다. 이를 막기 위해 Image 매니페스트, Compose, Nginx와 배포 스크립트가 함께 고정된 Cloud Commit을 배포 단위로 선택하기로 했습니다.
 
 배포 요청자는 GitHub Actions에서 Cloud `main`의 Commit SHA와 배포 사유만 입력합니다. Workflow는 다음 세 항목만 확인합니다.
 
@@ -105,13 +105,13 @@ Cloud 담당자만 배포를 요청할 수 있게 하면 담당자 부재가 배
 | 운영 승인 | `production` 승인자 한 명이 실제 EC2 변경 허용 |
 | 배포 실행 | 승인된 Job이 AWS 권한을 받아 Workflow 수행 |
 
-`production` 승인자는 Cloud 담당자와 대체 담당자 한 명으로 구성합니다. 자기 승인은 허용하여 승인자가 직접 요청한 배포는 기다리지 않고, 다른 팀원이 요청하면 두 승인자 중 한 명이 확인합니다.
+배포 권한이 Cloud 담당자 한 명에게 집중되지 않도록 `production` 승인자는 Cloud 담당자와 대체 담당자 한 명으로 구성하기로 했습니다. 자기 승인은 허용하여 승인자가 직접 요청한 배포는 기다리지 않고, 다른 팀원이 요청하면 두 승인자 중 한 명이 확인합니다.
 
 배포 Workflow와 `production` Environment의 Deployment Branch는 보호된 `main`으로 제한합니다. 작업 Branch의 Workflow는 운영 권한을 얻지 못합니다. ([수동 Workflow 실행](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow), [Deployment Environment](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments))
 
 ### 3.3 중복 배포 차단
 
-운영 배포에는 하나의 Concurrency Group을 적용하고 `cancel-in-progress`는 사용하지 않습니다. 진행 중인 배포가 있으면 다음 요청은 대기합니다.
+운영 배포가 서로 겹치지 않도록 하나의 Concurrency Group을 적용하고 `cancel-in-progress`는 사용하지 않기로 했습니다. 진행 중인 배포가 있으면 다음 요청은 대기합니다.
 
 새 요청으로 기존 배포를 취소하면 Container 교체나 복구가 중간 상태로 남을 수 있기 때문입니다. 현재 배포의 성공 또는 복구가 끝난 뒤 다음 후보를 적용합니다. ([GitHub Actions 배포 제어](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/control-deployments))
 
@@ -139,7 +139,7 @@ V1에서는 신규 업로드 세션을 먼저 막고 기존 업로드와 Worker�
 
 ### 4.3 신규 업로드 제한 시간과 App 중단 목표
 
-신규 업로드 제한과 전체 App 중단을 구분합니다.
+사용자가 실제로 서비스를 이용하지 못하는 시간을 명확히 보기 위해 신규 업로드 제한과 전체 App 중단을 구분했습니다.
 
 - 신규 업로드 제한: 기존 업로드가 끝날 때까지 최대 20분
 - Worker Drain: 현재 작업 종료까지 최대 7분, 업로드 대기와 동시에 진행
@@ -219,7 +219,7 @@ App 상태가 정상이면 Worker Image를 교체하고 Runtime Check를 실행�
 
 ### 6.1 운영 환경의 기본 검증
 
-운영에서 사진 업로드부터 AI 결과 생성까지 다시 실행하면 중단 시간이 길어지고 테스트 데이터가 남습니다. CD에서는 실행 Image와 운영 연결만 확인합니다.
+운영에서 사진 업로드부터 AI 결과 생성까지 다시 실행하면 중단 시간이 길어지고 테스트 데이터가 남습니다. 이 검증은 CI에서 이미 수행했으므로 CD에서는 실행 Image와 운영 연결만 확인하기로 했습니다.
 
 > **성공 조건:** Image Digest, App Health, Nginx 경로와 Worker Runtime Check가 모두 정상
 
@@ -237,7 +237,7 @@ Worker Runtime Check에는 모델 추론과 실제 작업 처리를 넣지 않�
 
 ### 6.2 마지막 성공 조합으로 복구
 
-FE/BE/AI는 하나의 조합으로 통합 검증했으므로 Worker만 실패해도 세 Image를 마지막 성공 조합으로 되돌립니다.
+FE/BE/AI는 하나의 조합으로 통합 검증했으므로 Worker만 실패해도 세 Image를 마지막 성공 조합으로 되돌리기로 했습니다.
 
 ```text
 1. 신규 업로드 차단 유지
@@ -272,7 +272,7 @@ Role의 Trust Policy는 `KTB4-2nd-Cloud` 저장소와 `production` Environment�
 
 ### 7.2 배포 Role과 EC2 Role
 
-1단계에서 정한 Systems Manager 운영 경로를 유지하고 CD에서도 SSH를 사용하지 않습니다.
+1단계에서 정한 Systems Manager 운영 경로를 유지하고 CD에서도 SSH를 추가하지 않기로 했습니다.
 
 | 주체 | 허용 범위 |
 | --- | --- |
