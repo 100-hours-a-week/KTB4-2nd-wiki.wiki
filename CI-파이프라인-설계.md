@@ -1,5 +1,3 @@
-# 여담 V1 CI 파이프라인 설계
-
 > 선행 설계: [V1 초기 배포 아키텍처](./v1-initial-deployment-architecture.md)
 
 ## 1. CI 도입 배경과 검증 목표
