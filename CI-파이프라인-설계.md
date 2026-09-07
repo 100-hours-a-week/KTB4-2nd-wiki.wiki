@@ -307,13 +307,17 @@ Manifest/Compose/통합 테스트 코드가 함께 고정되는 Cloud Commit을 
 
 #### Image 조합 선택과 Manifest PR 책임
 
-Image 조합은 Cloud 담당자가 임의로 정하지 않고, 배포하려는 변경의 담당자가 제안하기로 했습니다.
+> Image 조합은 Cloud 담당자가 임의로 정하지 않고, 배포하려는 변경의 담당자가 제안합니다.  
+> Cloud 담당자는 배포 후보를 대신 선택하지 않고 Manifest 형식과 통합 환경을 관리합니다.
 
-1. 변경 담당자는 각 저장소의 `main` Image Workflow 결과에서 SHA/Digest를 확인하고, 함께 배포해야 할 다른 저장소 Version을 관련 팀과 정합니다.
-2. 배포 요청자는 Cloud 저장소의 작업 브랜치에서 `deploy/image-versions.env`를 변경해 PR을 생성합니다. 여러 변경을 함께 배포한다면 하나의 Manifest PR에 묶습니다.
-3. Cloud CI가 Image와 조합을 검증하고, `cloud-ci-gate`를 통과한 PR이 병합되면 배포 후보로 확정합니다.
+| 단계 | 담당 | 책임 |
+| --- | --- | --- |
+| Image 조합 결정 | 변경 담당자/관련 팀 | Workflow 결과에서 SHA/Digest를 확인하고 함께 배포할 Version 결정 |
+| Manifest PR 생성 | 배포 요청자 | `deploy/image-versions.env` 변경/여러 변경은 하나의 PR로 구성 |
+| 조합 검증 | Cloud CI | Image 식별/실행 조건/서비스 통합 검증 |
+| 배포 후보 확정 | PR 병합자 | `cloud-ci-gate` 통과 후 Cloud `main`에 병합 |
 
-Cloud 담당자는 Manifest PR을 모두 대신 생성하지 않고, Manifest 형식/통합 Workflow/Compose와 Host 설정을 관리합니다. 이를 통해 배포 후보 선택 권한과 Cloud 구성 관리 책임이 한 사람에게 집중되지 않도록 했습니다.
+Cloud 담당자는 Manifest 형식/통합 Workflow/Compose와 Host 설정을 관리합니다.
 
 ### 5.3 배포 후보와 운영 조합
 
