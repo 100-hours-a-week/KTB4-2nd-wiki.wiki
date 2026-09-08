@@ -49,8 +49,7 @@ AI 서버가 외부 시스템과 맺는 연결의 설계에 한정함
 ---
 
 ## 2. 통합 다이어그램
-
-![alt text](이미지/여담-다이어그램.png)
+<img width="700" alt="여담-다이어그램" src="https://github.com/user-attachments/assets/23354c0d-3b75-4662-bdf2-1a3314a9dbb8" />
 ---
 
 ## 3. MCP 채택 여부
