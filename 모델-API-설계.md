@@ -27,7 +27,7 @@
 | 오류 코드 | HTTP | 상황 |
 | --- | --- | --- |
 | `INVALID_REQUEST` | 422 | 필드 누락 또는 형식 오류 |
-| `TOO_MANY_ATTACHMENTS` | 422 | 사진 200장 초과 |
+| `UNAUTHORIZED` | 401 | API 키 없음 또는 불일치 |
 | `DUPLICATE_TASK` | 409 | 같은 여행의 같은 종류 작업이 진행 중 |
 | `TASK_NOT_CANCELABLE` | 409 | 이미 완료, 실패, 취소된 작업 |
 | `TASK_NOT_FOUND` | 404 | 그 여행의 작업 기록 없음. AI 재기동 뒤에는 다시 `POST` |
@@ -36,6 +36,7 @@
 | `DOWNLOAD_FAILED` | 작업 FAILED | 사본 다운로드 3회 재시도 실패. `detail`에 키 목록 |
 | `WORKER_DEAD` | 작업 FAILED | 워커 콜백 120초 중단 |
 | `TIMEOUT` | 작업 FAILED | 처리 시간 상한 초과. 정리는 v1 CPU 30분, v2 이후 GPU 5분. 스토리는 5분 |
+| `DECODE_FAILED` | 작업 FAILED | 이미지 디코딩 실패. `detail`에 `trip_attachment_id` 목록 |
 | `INTERNAL_ERROR` | 500 또는 작업 FAILED | 그 외 |
 
 ---
@@ -53,7 +54,7 @@
 | regions | `object[]` | 여행 지역 좌표, 1~10개, `trip_regions` 값. 상속 좌표의 지역 검증에만 사용 |
 | regions[].latitude | `number` | |
 | regions[].longitude | `number` | |
-| attachments | `object[]` | 1~200개, `trip_attachments` 값 |
+| attachments | `object[]` | 1~200개, `trip_attachments` 값. 상한은 프론트와 백엔드가 보장하며 AI는 초과 시 `INVALID_REQUEST` |
 | attachments[].trip_attachment_id | `number` | |
 | attachments[].analyze_storage_key | `string` | 1024px JPEG 사본 키 |
 | attachments[].taken_at | `string` \| `null` | 백엔드가 원본 EXIF에서 추출 |
