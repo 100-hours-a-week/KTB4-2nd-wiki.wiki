@@ -2,8 +2,8 @@
 
 | Method | 엔드포인트 | 기능 | 방식 | 버전 |
 | --- | --- | --- | --- | --- |
-| POST | `/trips/{trip_id}/process` | 사진 정리 작업 접수 | 비동기, 202 | v1 |
-| GET | `/trips/{trip_id}/process` | 정리 작업 상태와 결과 조회 | 동기, 2초 폴링 | v1 |
+| POST | `/trips/{trip_id}/process` | 사진 정리, 완료까지 대기 후 결과 반환 | 동기, 200. v2부터 비동기 202 | v1 |
+| GET | `/trips/{trip_id}/process` | 정리 작업 상태와 결과 조회 | 동기. v1은 선택(진행률 표시, 연결 끊김 뒤 결과 회수), v2는 2초 폴링 | v1 |
 | DELETE | `/trips/{trip_id}/process` | 정리 작업 취소 | 동기 | v1 |
 | GET | `/health` | 헬스체크와 유휴 상태 | 동기 | v1 |
 | POST | `/trips/{trip_id}/story` | 스토리 생성 작업 접수 | 비동기, 202 | v2 |
@@ -22,6 +22,7 @@
 | 시각 | ISO 8601, KST 오프셋 포함 `2026-10-12T06:14:00+09:00`. 날짜 전용은 `YYYY-MM-DD` |
 | 식별자 | `trip_id`, `trip_place_id`, `trip_attachment_id`는 백엔드 DB 값. 작업은 `trip_id`와 종류(정리, 스토리)로 식별 |
 | 작업 규칙 | 여행과 종류당 진행 중 작업 1개. 진행 중에 다시 `POST`하면 409. `FAILED`, `CANCELED`, `COMPLETED` 뒤의 `POST`는 새 시도로 접수하고 이전 결과를 덮어씀. 재시도와 재처리가 이 경로 |
+| v1 동기 호출 | 정리 `POST`는 파이프라인 완료까지 연결을 유지하고 최종 상태를 반환. 대기 상한은 타임아웃 30분. 연결이 끊겨도 작업은 계속되고 결과는 남으므로 `GET`으로 회수. v2부터 202 접수 후 폴링 |
 | 오류 본문 | `{ "error": { "code", "message", "detail" } }` |
 
 | 오류 코드 | HTTP | 상황 |
@@ -85,7 +86,11 @@
 }
 ```
 
-**Response 202**
+**Response 200, v1**
+
+완료까지 연결을 유지한 뒤 최종 상태를 반환. 본문은 아래 "정리 작업 상태 조회"의 200 응답과 같은 형식이며 `status`는 `COMPLETED`, `FAILED`, `CANCELED` 중 하나. 대기 상한은 타임아웃 30분이며 초과 시 `FAILED`, `TIMEOUT`으로 반환
+
+**Response 202, v2부터**
 
 ```json
 { "trip_id": 77, "status": "QUEUED", "total_attachments": 2 }
