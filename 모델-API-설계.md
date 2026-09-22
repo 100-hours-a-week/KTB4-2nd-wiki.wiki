@@ -50,9 +50,10 @@
 
 | 필드 | 타입 | 설명 |
 | --- | --- | --- |
+| execution_id | `string` \| `null` | 백엔드가 실행마다 발급하는 식별자. AI는 저장만 하고 모든 응답에 그대로 반환, 백엔드가 이전 실행의 늦은 응답을 걸러내는 용도 |
 | trip_name | `string` | 1~10자 |
 | period | `object` | `start_date`, `end_date` |
-| regions | `object[]` | 여행 지역 좌표, 1~10개, `trip_regions` 값. 상속 좌표의 지역 검증에만 사용 |
+| regions | `object[]` | 여행 지역 좌표, 1~10개, `trip_regions` 값. v1 미사용, v2 이후 지역 검증용으로 계약에 유지 |
 | regions[].latitude | `number` | |
 | regions[].longitude | `number` | |
 | attachments | `object[]` | 1~200개, `trip_attachments` 값. 상한은 프론트와 백엔드가 보장하며 AI는 초과 시 `INVALID_REQUEST` |
@@ -69,6 +70,7 @@
 
 ```json
 {
+  "execution_id": "a3f9c2e1",
   "trip_name": "제주도 가을",
   "period": { "start_date": "2026-10-12", "end_date": "2026-10-14" },
   "regions": [
@@ -107,6 +109,7 @@
 | 필드 | 타입 | 설명 |
 | --- | --- | --- |
 | trip_id | `number` | |
+| execution_id | `string` \| `null` | 요청의 값 그대로 |
 | status | `string` | `QUEUED`, `PROCESSING`, `COMPLETED`, `FAILED`, `CANCELED` |
 | progress | `object` | `done`, `total` |
 | current_step | `string` \| `null` | `DOWNLOADING`, `EMBEDDING`, `CLOCK`, `LOCATING`, `CLUSTERING`, `FILTERING`, `FINALIZING` |
@@ -139,7 +142,7 @@
 | places[].attachments[].latitude | `number` | |
 | places[].attachments[].longitude | `number` | |
 | places[].attachments[].region_origin | `string` | `EXIF`, `INFERRED` |
-| places[].attachments[].evaluation | `number` | 품질 점수 0~100 |
+| places[].attachments[].evaluation | `number` | 품질 점수 0~100, 선명도 기반. v1은 저장만, v2 스토리 선별용 |
 | unclassified | `object[]` | 폴더에 넣지 않은 사진 |
 | unclassified[].trip_attachment_id | `number` | |
 | unclassified[].issue | `string` | `UNCLEAR_LOCATION` 위치 불명과 여행 기간 밖, `BLURRY`, `DUPLICATED` |
@@ -160,7 +163,7 @@
 
 ```json
 {
-  "trip_id": 77, "status": "COMPLETED",
+  "trip_id": 77, "execution_id": "a3f9c2e1", "status": "COMPLETED",
   "progress": { "done": 128, "total": 128 }, "current_step": null,
   "result": {
     "places": [
@@ -210,7 +213,7 @@
 **Response 200**
 
 ```json
-{ "trip_id": 77, "status": "CANCELED" }
+{ "trip_id": 77, "execution_id": "a3f9c2e1", "status": "CANCELED" }
 ```
 
 ---
