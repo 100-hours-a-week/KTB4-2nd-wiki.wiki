@@ -5,15 +5,16 @@
 | v2.0 | 사진 전체 업로드와 사본 생성이 끝난 뒤 `process` 한 번. AI가 이때 전체 다운로드와 임베딩 | v2 첫 구현 |
 | v2.1 | 업로드 묶음(10장)마다 `photos_ready` 추가 발행, AI가 업로드 중 임베딩 선처리. `process`는 v2.0과 같은 형식 | BE 업로드 개선과 함께 |
 
-v2.1은 메시지 종류 하나를 더하는 변경이라 v2.0의 `process`, 결과 조회, 검색은 그대로 유지
+v2.1은 메시지 종류 하나를 더하는 변경이라 v2.0의 `process`, 진행률 조회, 결과 발행, 검색은 그대로 유지
 
 ## v1 대비 변경 요약
 
 | 항목 | v1 | v2 |
 | --- | --- | --- |
-| 사진 정리 접수 | `POST /trips/{trip_id}/process`, 동기 | 큐 `ai-jobs`에 `process` 메시지 발행, v2.1부터 `photos_ready` 추가 |
-| 스토리 생성 접수 | `POST /trips/{trip_id}/story`, 202 | 큐 `ai-jobs`에 `story` 메시지 발행 |
-| 결과 확인 | 정리 POST 응답 | `GET` 2초 폴링, 응답 형식은 v1과 같음 |
+| 사진 정리 접수 | `POST /trips/{trip_id}/process`, 동기 | Kafka `ai-jobs`에 `process` 메시지 발행, v2.1부터 `photos_ready` 추가 |
+| 스토리 생성 접수 | `POST /trips/{trip_id}/story`, 202 | Kafka `ai-jobs`에 `story` 메시지 발행 |
+| 진행률 확인 | 정리는 동기 응답, 스토리는 `GET` 폴링 | `GET` 2초 폴링, 상태와 진행률만 반환 |
+| 결과 수신 | 정리 POST 응답, 스토리 `GET` 응답 | Kafka `ai-results`, 종료 상태(`COMPLETED`, `FAILED`, `CANCELED`)마다 AI가 발행. `result` 형식은 v1과 같음 |
 | 업로드 중 선처리 | 없음 | v2.0 없음, v2.1부터 업로드 묶음마다 `photos_ready`로 임베딩 선처리 |
 | 사진 추가 재처리 | `existing_places`로 기존 폴더 대응 | 기존 사진과 새 사진 전부를 원본 값으로 다시 정리, 결과로 기존 폴더 통째 대체 |
 | 검색 | `/query/parse`, `/query/search` 동기 | 동기 유지. `/query/parse`의 `trip_id` 삭제(검색 범위는 항상 전체 여행), 요청 필드 보강(제안) |
@@ -24,12 +25,14 @@ v2.1은 메시지 종류 하나를 더하는 변경이라 v2.0의 `process`, 결
 
 | 방식 | 대상 | 기능 | 비고 |
 | --- | --- | --- | --- |
-| 큐 | `ai-jobs`, `type: photos_ready` | 업로드 묶음의 임베딩 선처리 | v2.1부터, BE 이미지 워커가 발행 |
-| 큐 | `ai-jobs`, `type: process` | 사진 정리, 사진 추가 재처리 | BE API가 발행 |
-| 큐 | `ai-jobs`, `type: story` | 스토리 생성 | BE API가 발행 |
-| GET | `/trips/{trip_id}/process` | 정리 상태와 결과 조회 | 2초 폴링 |
+| Kafka | `ai-jobs`, `type: photos_ready` | 업로드 묶음의 임베딩 선처리 | v2.1부터, BE 이미지 워커가 발행 |
+| Kafka | `ai-jobs`, `type: process` | 사진 정리, 사진 추가 재처리 | BE API가 발행 |
+| Kafka | `ai-jobs`, `type: story` | 스토리 생성 | BE API가 발행 |
+| Kafka | `ai-results`, `type: process_result` | 정리 결과 | AI가 발행, BE가 소비 |
+| Kafka | `ai-results`, `type: story_result` | 스토리 결과 | AI가 발행, BE가 소비 |
+| GET | `/trips/{trip_id}/process` | 정리 상태와 진행률 조회 | 2초 폴링 |
 | DELETE | `/trips/{trip_id}/process` | 정리 취소 | |
-| GET | `/trips/{trip_id}/story` | 스토리 상태와 결과 조회 | 2초 폴링 |
+| GET | `/trips/{trip_id}/story` | 스토리 상태와 진행률 조회 | 2초 폴링 |
 | DELETE | `/trips/{trip_id}/story` | 스토리 취소 | |
 | POST | `/query/parse` | 질문의 의도 분류와 검색 조건 추출 | 동기 |
 | POST | `/query/search` | 후보 안 사진 검색과 질문 답변 | 동기 |
@@ -43,13 +46,14 @@ v2.1은 메시지 종류 하나를 더하는 변경이라 v2.0의 `process`, 결
 
 | 항목 | 값 |
 | --- | --- |
-| 큐 | `ai-jobs` 하나, 메시지 `type`으로 구분. 큐 종류(SQS 또는 Kafka)는 미정 |
-| 인증 | HTTP는 `Authorization: Bearer {API_KEY}`, 없거나 틀리면 401. 큐는 IAM 권한 |
+| Kafka 토픽 | 요청 `ai-jobs`(BE → AI), 결과 `ai-results`(AI → BE). 토픽마다 메시지 `type`으로 구분, 메시지 키는 `trip_id` |
+| 결과 전달 | 종료 상태마다 `ai-results`에 한 번 발행, 최소 한 번 전달이라 같은 메시지가 다시 올 수 있음. BE는 `execution_id`로 중복을 무시하고, 현재 실행이 아닌 `execution_id`의 결과도 무시 |
+| 인증 | HTTP는 `Authorization: Bearer {API_KEY}`, 없거나 틀리면 401. Kafka 인증 방식은 클라우드와 협의 |
 | 시각 | ISO 8601, KST 오프셋 포함 `2026-10-12T06:14:00+09:00`. 날짜 전용은 `YYYY-MM-DD` |
 | 식별자 | `trip_id`, `trip_place_id`, `trip_attachment_id`는 백엔드 DB 값. 작업은 `trip_id`와 종류(정리, 스토리)로 식별 |
 | 실행 식별 | `execution_id`는 BE가 실행마다 새로 발급. 같은 실행의 메시지는 같은 값. AI는 모든 응답에 그대로 반환 |
 | 작업 규칙 | 여행과 종류당 진행 중 작업 1개. BE는 진행 중이면 발행하지 않음. 그래도 오면 AI는 새 메시지를 무시 |
-| 재시도 | `FAILED` 확인 뒤 BE가 새 `execution_id`로 `process` 또는 `story`만 재발행 |
+| 재시도 | `ai-results`의 `FAILED` 수신 뒤 BE가 새 `execution_id`로 `process` 또는 `story`만 재발행 |
 | 오류 본문 | `{ "error": { "code", "message", "detail" } }` |
 
 | 오류 코드 | 전달 | 상황 |
@@ -66,7 +70,7 @@ v2.1은 메시지 종류 하나를 더하는 변경이라 v2.0의 `process`, 결
 | `TIMEOUT` | 작업 FAILED | 처리 시간 상한 초과, 정리와 스토리 모두 5분 |
 | `INTERNAL_ERROR` | HTTP 500 또는 작업 FAILED | 그 외 |
 
-v1의 `DUPLICATE_TASK`(409)와 `RATE_LIMITED`(429)는 접수가 큐로 바뀌어 사용하지 않음
+작업 FAILED의 오류는 `ai-results` `FAILED` 메시지의 `error`로 전달. v1의 `DUPLICATE_TASK`(409)와 `RATE_LIMITED`(429)는 접수가 큐로 바뀌어 사용하지 않음
 
 ---
 
@@ -194,9 +198,11 @@ v2.0에서는 발행하지 않음
 
 AI가 만든 값(보정 시각, 추론 좌표)을 보내면 시각 이중 보정과 추론 좌표의 기준점화가 발생
 
-### 정리 상태와 결과 조회, AI → BE
+### 정리 상태와 진행률 조회, BE → AI
 
 `GET /trips/{trip_id}/process`
+
+결과 본문은 반환하지 않음. 종료 상태가 되면 결과는 `ai-results`로 수신
 
 **Response 200**
 
@@ -207,16 +213,26 @@ AI가 만든 값(보정 시각, 추론 좌표)을 보내면 시각 이중 보정
 | status | `string` | `QUEUED`, `PROCESSING`, `COMPLETED`, `FAILED`, `CANCELED` |
 | progress | `object` | `done`, `total` |
 | current_step | `string` \| `null` | `DOWNLOADING`, `EMBEDDING`, `CLOCK`, `LOCATING`, `CLUSTERING`, `FILTERING`, `FINALIZING` |
-| result | `object` \| `null` | COMPLETED일 때만 |
-| error | `object` \| `null` | FAILED일 때만 |
 
 ```json
 {
   "trip_id": 77, "execution_id": "a3f9c2e1", "status": "PROCESSING",
-  "progress": { "done": 45, "total": 128 }, "current_step": "EMBEDDING",
-  "result": null, "error": null
+  "progress": { "done": 45, "total": 128 }, "current_step": "EMBEDDING"
 }
 ```
+
+### 정리 결과, AI → BE
+
+Kafka `ai-results`, `type: process_result`. 작업이 종료 상태가 된 직후 발행
+
+| 필드 | 타입 | 설명 |
+| --- | --- | --- |
+| type | `string` | `"process_result"` |
+| trip_id | `number` | |
+| execution_id | `string` | `process` 메시지의 값 그대로 |
+| status | `string` | `COMPLETED`, `FAILED`, `CANCELED` |
+| result | `object` \| `null` | `COMPLETED`일 때만, 아래 정리 result |
+| error | `object` \| `null` | `FAILED`일 때만, 공통 오류 본문의 `code`, `message`, `detail` |
 
 **정리 result**
 
@@ -255,8 +271,7 @@ AI가 만든 값(보정 시각, 추론 좌표)을 보내면 시각 이중 보정
 
 ```json
 {
-  "trip_id": 77, "execution_id": "a3f9c2e1", "status": "COMPLETED",
-  "progress": { "done": 128, "total": 128 }, "current_step": null,
+  "type": "process_result", "trip_id": 77, "execution_id": "a3f9c2e1", "status": "COMPLETED",
   "result": {
     "places": [
       {
@@ -288,12 +303,18 @@ AI가 만든 값(보정 시각, 추론 좌표)을 보내면 시각 이중 보정
 
 ```json
 {
-  "trip_id": 77, "execution_id": "a3f9c2e1", "status": "FAILED",
-  "progress": { "done": 12, "total": 128 }, "current_step": null,
+  "type": "process_result", "trip_id": 77, "execution_id": "a3f9c2e1", "status": "FAILED",
   "result": null,
   "error": { "code": "DOWNLOAD_FAILED", "message": "사본 다운로드에 실패했습니다.",
              "detail": { "keys": ["trips/77/analyze/d4e5f6.jpg"] } }
 }
+```
+
+**취소**
+
+```json
+{ "type": "process_result", "trip_id": 77, "execution_id": "a3f9c2e1", "status": "CANCELED",
+  "result": null, "error": null }
 ```
 
 ### 정리 취소
@@ -304,7 +325,7 @@ AI가 만든 값(보정 시각, 추론 좌표)을 보내면 시각 이중 보정
 { "trip_id": 77, "execution_id": "a3f9c2e1", "status": "CANCELED" }
 ```
 
-대기 중이면 즉시 취소, 실행 중이면 다음 단계 경계에서 중단
+대기 중이면 즉시 취소, 실행 중이면 다음 단계 경계에서 중단. 중단이 끝나면 `ai-results`에 `CANCELED` 발행
 
 ---
 
@@ -360,11 +381,15 @@ v1 요청 본문에 `type`, `trip_id`, `execution_id` 추가
 
 스토리는 정리와 반대로 보정된 시각을 사용. `trip_attachments.taken_at`은 오프셋 없는 값이라 BE가 `+09:00`을 붙여 전송
 
-### 스토리 상태와 결과 조회, AI → BE
+### 스토리 상태와 진행률 조회, BE → AI
 
 `GET /trips/{trip_id}/story`, `DELETE /trips/{trip_id}/story`
 
-정리 조회와 같은 구조. `current_step`은 `SELECTING`, `CAPTIONING`, `WRITING`, `VERIFYING`, `progress`는 단계 기준 `{ "done": 2, "total": 4 }`
+정리 조회와 같은 구조, 결과 본문은 반환하지 않음. `current_step`은 `SELECTING`, `CAPTIONING`, `WRITING`, `VERIFYING`, `progress`는 단계 기준 `{ "done": 2, "total": 4 }`. 취소 규칙도 정리와 같음
+
+### 스토리 결과, AI → BE
+
+Kafka `ai-results`, `type: story_result`. 필드는 정리 결과와 같고 `type`과 `result` 형식만 다름. `FAILED`, `CANCELED` 메시지도 정리와 같은 형식
 
 **스토리 result**
 
@@ -384,8 +409,7 @@ v1 요청 본문에 `type`, `trip_id`, `execution_id` 추가
 
 ```json
 {
-  "trip_id": 77, "execution_id": "c5d6e7f8", "status": "COMPLETED",
-  "progress": { "done": 4, "total": 4 }, "current_step": null,
+  "type": "story_result", "trip_id": 77, "execution_id": "c5d6e7f8", "status": "COMPLETED",
   "result": {
     "story_summary": "바람과 노을로 채운 제주 사흘",
     "blocks": [
@@ -562,7 +586,7 @@ LLM 분해 실패 시. 조건을 못 뽑았으므로 BE는 날짜와 지역 필�
 
 | 항목 | 협의 대상 |
 | --- | --- |
-| 큐 종류(SQS 또는 Kafka) | 클라우드 |
+| Kafka 인증 방식, 토픽 설정(파티션 수, 보존 기간) | 클라우드 |
 | 사진 상한 200장이 기존 사진과 새 사진 합산인지 | BE, FE |
 | 질의 분해 출력 형식, 폴더 이름(`place_name`) 조건 포함 여부(D-3) | BE |
 | `reference_date`, `parsed`, 검색 `query`와 `candidates` 형식 변경 | BE |
