@@ -5,7 +5,7 @@
 
 ## 목차
 
-1. [성장한 V3 상황: MAU 300만](#1-성장한-v3-상황-mau-300만)
+1. [성장한 V3 상황: MAU 300만](#1-성장한-v3-상황-MAU-300만)
 2. [V3의 처리 규모](#2-v3의-처리-규모)
 3. [V3에서 달라지는 처리 구조](#3-v3에서-달라지는-처리-구조)
 4. [도메인과 배포 경계](#4-도메인과-배포-경계)
@@ -41,7 +41,7 @@ Backend API 요청은 평균 DAU/MAU 20%와 [V2의 API 호출 기준](./v2-conta
 
 ## 3. V3에서 달라지는 처리 구조
 
-피크 한 시간에 생성되는 여행 약 36,700건은 업로드 접수 뒤 AI 작업으로 이어지고, 사진 변환이 필요한 작업은 그 전에 변환을 거칩니다. V3에서는 사진 변환 Worker를 일반 Backend API와 분리해 복수로 운영합니다.
+피크 한 시간에 생성되는 여행 약 36,700건은 업로드 접수 뒤 AI 작업으로 이어지고, 사진 변환이 필요한 작업은 그 전에 변환을 거칩니다. V3에서는 사진 변환 Backend Worker를 일반 Backend API와 분리해 복수로 운영합니다.
 
 ```text
 사진 변환 필요: Backend → SQS(사진 변환 Queue) → 사진 변환 Worker → Kafka(여행 생성 요청)
@@ -55,21 +55,21 @@ Backend/AI 사이에는 하나의 Kafka를 사용하고, 여행 생성/여행 �
 
 | 작업 | 요청 Topic을 소비한 뒤 | 완료 Topic을 소비한 뒤 |
 | --- | --- | --- |
-| 여행 생성 | AI 작업 조정 Worker가 사진 처리 ZSET에 등록, 임베딩 GPU Worker가 처리 | Backend 결과 반영 Worker가 여행 결과 저장 |
-| AI 처리가 필요한 여행 수정 | AI 작업 조정 Worker가 사진 처리 ZSET에 등록, 임베딩 GPU Worker가 처리 | Backend 결과 반영 Worker가 수정 결과 저장 |
-| 스토리 생성 | AI 작업 조정 Worker가 스토리 처리 ZSET에 등록한 뒤 선점해 RunPod VLM 호출 | Backend 결과 반영 Worker가 스토리 결과 저장 |
+| 여행 생성 | FastAPI가 사진 처리 ZSET에 등록, 임베딩 GPU Worker가 처리 | Backend 결과 반영 Worker가 여행 결과 저장 |
+| AI 처리가 필요한 여행 수정 | FastAPI가 사진 처리 ZSET에 등록, 임베딩 GPU Worker가 처리 | Backend 결과 반영 Worker가 수정 결과 저장 |
+| 스토리 생성 | FastAPI가 스토리 처리 ZSET에 등록한 뒤 선점해 RunPod VLM 호출 | Backend 결과 반영 Worker가 스토리 결과 저장 |
 
 여행 생성의 사진 작업은 Backend 또는 사진 변환 Worker가 사진 10장당 메시지 하나를 보냅니다. AI는 한 여행의 모든 Batch 처리와 결과 취합을 마친 뒤, 사진 전체에 대한 완료 결과 한 건을 보냅니다.
 
-AI 작업 조정 Worker는 요청을 AI Redis의 해당 ZSET에 등록한 뒤 Kafka Offset을 Commit합니다. Backend 결과 반영 Worker는 MySQL에 결과를 반영한 뒤 완료 Topic의 Offset을 Commit합니다. AI Redis의 대기 작업이 사라지면 Backend가 MySQL 작업 기록을 기준으로 재발행하며, 재전달된 작업과 결과는 작업 ID로 중복 반영을 막습니다.
+FastAPI는 요청을 AI Redis의 해당 ZSET에 등록한 뒤 Kafka Offset을 Commit합니다. Backend 결과 반영 Worker는 MySQL에 결과를 반영한 뒤 완료 Topic의 Offset을 Commit합니다. AI Redis의 대기 작업이 사라지면 Backend가 MySQL 작업 기록을 기준으로 재발행하며, 재전달된 작업과 결과는 작업 ID로 중복 반영을 막습니다.
 
-진행률은 Backend가 HTTP FastAPI에 GET 폴링해 AI Redis의 작업 상태를 읽고, 검색도 Kafka를 거치지 않고 HTTP로 호출합니다.
+진행률은 Backend가 FastAPI에 GET 폴링해 AI Redis의 작업 상태를 읽고, 검색은 Kafka를 거치지 않고 HTTP로 호출합니다.
 
-4단계 설계에서는 AI를 외부 처리 환경으로 다뤘습니다. V3에서는 HTTP FastAPI와 AI 작업 조정 Worker, 임베딩 GPU Worker, AI Redis 및 Qdrant를 AWS에 두고, RunPod VLM은 AI 작업 조정 Worker가 호출합니다. 여행 생성에 업로드한 모든 사진은 임베딩 대상입니다.
+4단계 설계에서는 AI를 외부 처리 환경으로 다뤘습니다. V3에서는 복수 FastAPI와 임베딩 GPU Worker, AI Redis 및 Qdrant를 AWS에 두고, RunPod VLM은 FastAPI가 호출합니다. 여행 생성에 업로드한 모든 사진은 임베딩 대상입니다.
 
 ![여담 V3 서비스와 작업 처리 흐름](assets/architecture/v3-service-flow-kafka.png)
 
-그림은 여행 생성의 논리적 작업/결과 경로를 표시합니다. 그림의 AI API는 HTTP 요청 처리와 작업 조정을 묶어 표현했으며, 실제 배포 단위는 4.2절과 같이 분리합니다.
+그림은 여행 생성의 작업/결과 경로를 표시하며, 여행 수정과 스토리 생성의 Topic은 위 표에 정리했습니다.
 
 ## 4. 도메인과 배포 경계
 
@@ -92,7 +92,7 @@ V3에서는 Backend를 회원/인증, 여행/공동 작업, 사진/업로드 서
 
 ### 4.2 독립 배포 단위
 
-서비스 안에서도 요청 처리, Queue 소비, 연결 유지의 실행 방식이 다릅니다. V3에서는 다음 **10개 단위**를 독립적으로 증설하고 교체합니다.
+서비스 안에서도 요청 처리, Queue 소비, 연결 유지의 실행 방식이 다릅니다. V3에서는 다음 **9개 단위**를 독립적으로 증설하고 교체합니다.
 
 ```text
 Frontend
@@ -105,20 +105,18 @@ Frontend
 └─ WebSocket 서버
 사진/업로드
 ├─ 사진 API
-└─ 사진 변환 Worker
+└─ SQS 사진 변환 Worker
 AI
-├─ HTTP FastAPI
-├─ AI 작업 조정 Worker
+├─ FastAPI
 └─ 임베딩 GPU Worker
 ```
 
 - **사진:** 사진 API는 업로드 접수를 유지하고, 변환 Worker는 SQS 적체와 처리 중 종료에 맞춰 따로 증설/교체합니다.
 - **결과 반영:** Kafka 결과를 MySQL에 기록하는 Worker는 여행 API의 요청 처리와 다른 소비/재처리 수명을 가집니다.
 - **WebSocket:** 연결을 유지하는 서버를 여행 API와 함께 교체하지 않아, API 배포가 기존 연결을 끊지 않게 합니다.
-- **AI 요청/작업 조정:** HTTP FastAPI는 검색과 상태 조회를 처리합니다. AI 작업 조정 Worker는 Kafka 요청을 ZSET에 등록하고, 스토리 작업을 선점해 VLM을 호출합니다. HTTP Pod 증설이 Kafka 소비자 수와 VLM 호출 수를 바꾸지 않도록 분리합니다.
-- **임베딩:** GPU Worker는 사진 처리 ZSET을 소비하며 GPU Node 용량에 맞춰 증설합니다.
+- **AI:** FastAPI는 검색/상태 조회와 Kafka 요청 소비, 스토리 ZSET 선점 및 VLM 호출을 맡습니다. GPU Worker는 사진 처리 ZSET에서 작업을 가져오며 최대 두 대의 GPU 용량에 맞춰 운영합니다.
 
-두 AI 단위는 같은 Image를 쓰더라도 HTTP 서버와 작업 소비 루프를 각각 실행하는 별도 Deployment로 둡니다. 각 단위의 버전과 Rollback을 독립적으로 관리하며, MySQL, Redis, Qdrant와 Kafka는 애플리케이션 배포와 수명을 묶지 않습니다.
+각 단위의 버전과 Rollback을 독립적으로 관리합니다. MySQL, Redis, Qdrant와 Kafka는 애플리케이션 배포와 수명을 묶지 않습니다.
 
 ## 5. Kubernetes 클러스터 선택
 
@@ -146,11 +144,7 @@ EKS의 Control Plane 선택과 Pod를 실행할 방식은 별개입니다. 여�
 | EKS Auto Mode | [`g4dn`](https://docs.aws.amazon.com/eks/latest/userguide/automode-learn-instances.html)과 [고정 크기 NodePool](https://docs.aws.amazon.com/eks/latest/userguide/auto-static-capacity.html)도 지원해 배제할 수 없는 후보입니다. Node/Addon 교체를 AWS가 맡는 대신 [최대 21일 안에 Node를 교체](https://docs.aws.amazon.com/eks/latest/userguide/automode.html)하며, [EC2 외 관리 요금](https://aws.amazon.com/eks/pricing/)이 붙습니다. GPU Node를 두 대 이하로 묶으면 교체용 Node를 미리 추가할 여유가 없어 교체 지연이나 임베딩 중단을 감수해야 합니다. |
 | Managed Node Group | `system`/`api`/`worker`/`gpu`별 EC2 수와 Upgrade 시점을 팀이 정합니다. AWS가 Node 등록과 교체 시 Drain을 처리하지만, AMI/Addon Upgrade와 작업 종료 절차는 팀이 운영합니다. |
 
-**Managed Node Group을 선택합니다.** GPU는 평소 한 대, 최대 두 대라는 상한이 있어 교체 시점을 AI 작업 적체와 맞출 필요가 있습니다.
-
-CPU Node는 새 Node를 먼저 띄우는 기본 Upgrade로 요청 용량을 유지합니다. GPU Node는 [기존 Node를 먼저 종료하는 최소 용량 Upgrade](https://docs.aws.amazon.com/eks/latest/userguide/managed-node-update-behavior.html)로 두 대 상한을 지킵니다. 이때 임베딩은 일시 중단될 수 있으며, 처리 중이던 작업은 AI Redis의 상태와 대기열을 기준으로 새 Worker가 다시 수행합니다.
-
-Pod 증설로 기존 Node에 자리가 부족해지면 Cluster Autoscaler가 Managed Node Group의 크기를 조정합니다. GPU Node Group은 최소 1대, 최대 2대로 제한하므로 Pod 확장이나 배포가 세 번째 GPU Node를 만들지는 않습니다.
+**Managed Node Group을 선택합니다.** GPU는 평소 한 대, 최대 두 대라는 상한이 있어 교체 시점을 AI 작업 적체와 맞출 필요가 있습니다. CPU Node는 새 Node를 먼저 띄우는 기본 Upgrade로 요청 용량을 유지하고, GPU Node는 [기존 Node를 먼저 종료하는 최소 용량 Upgrade](https://docs.aws.amazon.com/eks/latest/userguide/managed-node-update-behavior.html)로 두 대 상한을 지킵니다. 이때 임베딩은 일시 중단될 수 있으며, 처리 중이던 작업은 AI Redis의 상태와 대기열을 기준으로 새 Worker가 다시 수행합니다.
 
 ## 6. 노드와 가용 영역 배치
 
@@ -158,23 +152,23 @@ Pod 증설로 기존 Node에 자리가 부족해지면 Cluster Autoscaler가 Man
 
 ### 6.1 Node Group과 평시 배치
 
-10개 독립 배포 단위를 각각 다른 Node Group에 두지 않고, 필요한 자원과 확장 신호에 따라 네 그룹으로 묶습니다.
+9개 독립 배포 단위를 각각 다른 Node Group에 두지 않고, 필요한 자원과 확장 신호에 따라 네 그룹으로 묶습니다.
 
 | Node Group | 실행 대상 | 평시 배치와 분리 이유 |
 | --- | --- | --- |
 | `system` | CoreDNS, AWS Load Balancer Controller | 두 AZ에 배치해 서비스 증설과 무관하게 Cluster 통신과 ALB 대상 등록을 유지 |
-| `api` | Frontend, 인증·여행·사진 API, WebSocket, HTTP FastAPI | 두 AZ에 배치해 사용자 요청과 상태 조회의 기본 용량 확보 |
-| `worker` | 사진 변환, Kafka 결과 반영, AI 작업 조정 Worker | 두 AZ에 배치해 작업 적체가 요청용 CPU를 차지하지 않도록 분리 |
+| `api` | Frontend, 인증·여행·사진 API, WebSocket, AI FastAPI | 두 AZ에 배치해 사용자 요청과 상태 조회의 기본 용량 확보 |
+| `worker` | 사진 변환, Kafka 결과 반영 Worker | 두 AZ에 배치해 SQS 적체나 결과 반영 증가가 요청용 CPU를 차지하지 않도록 분리 |
 | `gpu` | 임베딩 GPU Worker | 평소 한 AZ에 `g4dn.xlarge` 한 대, 적체 시 최대 두 대로 제한 |
 
-Frontend, 각 Backend API, WebSocket과 HTTP FastAPI는 **각각 최소 두 Pod를 두 AZ에 나눠** 실행합니다. 사진 변환, 결과 반영과 AI 작업 조정 Worker도 양쪽 AZ에 배치합니다. `api`와 `worker`를 나눈 것은 배포 단위가 달라서가 아니라, 작업 적체로 CPU Worker를 늘려도 요청 서버의 Node 용량을 침범하지 않게 하기 위해서입니다.
+Frontend, 각 Backend API, WebSocket과 AI FastAPI는 **각각 최소 두 Pod를 두 AZ에 나눠** 실행합니다. 사진 변환과 결과 반영 Worker도 양쪽 AZ에서 Queue를 소비합니다. `api`와 `worker`를 나눈 것은 배포 단위가 달라서가 아니라, 작업 적체로 CPU Worker를 늘려도 요청 서버의 Node 용량을 침범하지 않게 하기 위해서입니다.
 
 ### 6.2 한 AZ가 중단됐을 때
 
 | 경로 | 다른 AZ에서 이어가는 동작 | 사용자에게 보이는 영향 |
 | --- | --- | --- |
 | 사용자 요청 | 기존 Frontend·API·WebSocket Pod가 요청을 받음 | 전환 중 일부 요청 재시도, WebSocket 재연결 |
-| 사진 변환·결과 반영·AI 작업 조정 | 다른 AZ의 Worker가 작업 소비를 계속함 | 처리 중이던 작업의 재전달·재소비로 완료 지연 |
+| 사진 변환·결과 반영 | 다른 AZ의 Worker가 Queue 소비를 계속함 | 처리 중이던 작업의 재전달·재소비로 완료 지연 |
 | 임베딩 | GPU가 있던 AZ가 중단되면 다른 AZ에 GPU Node를 준비 | 새 Node가 실행될 때까지 임베딩 지연 |
 
 요청 Pod가 살아 있어도 MySQL 장애 전환에 실패하면 조회와 접수는 멈춥니다. App Redis 장애는 Token 갱신과 변경 알림에 영향을 주며, Kafka/SQS 장애 시에는 MySQL Outbox에 접수한 작업의 발행이 지연됩니다. **Pod의 AZ 분산만으로 서비스의 AZ 장애 대응이 완성되지는 않습니다.**
@@ -186,7 +180,7 @@ Frontend, 각 Backend API, WebSocket과 HTTP FastAPI는 **각각 최소 두 Pod�
 
 ## 7. 외부 요청의 진입 경로
 
-브라우저의 Frontend, Backend API와 WebSocket 요청은 HTTP(S)로 시작합니다. 사진 원본은 Presigned URL을 통해 S3에 직접 업로드하며, HTTP FastAPI와 MySQL, Redis, Kafka는 외부에 공개하지 않습니다.
+브라우저의 Frontend, Backend API와 WebSocket 요청은 HTTP(S)로 시작합니다. 사진 원본은 Presigned URL을 통해 S3에 직접 업로드하며, AI FastAPI와 MySQL, Redis, Kafka는 외부에 공개하지 않습니다.
 
 ### 7.1 ALB와 Ingress
 
@@ -225,43 +219,14 @@ AWS Load Balancer Controller는 두 AZ의 `system` Node에서 실행합니다. �
 
 ## 8. 요청 서버와 Worker의 실행 방식
 
-### 8.1 상시 실행하는 10개 Deployment
-
-**4.2절의 10개 배포 단위를 각각 `Deployment`로 실행합니다.** 검색/진행률 조회가 늘어 HTTP FastAPI를 증설해도 Kafka 소비자 그룹과 VLM 호출 수는 바뀌지 않습니다. AI 작업 조정 Worker는 `worker` Node에서 요청 Topic 소비와 스토리 실행을 맡고, 임베딩 GPU Worker는 GPU Node에서 따로 실행합니다.
+**4.2절의 9개 배포 단위는 각각 Kubernetes `Deployment`로 실행합니다.** 요청을 받는 서버뿐 아니라 SQS, Kafka와 AI Redis의 작업을 계속 소비하는 Worker도 상시 실행합니다. Pod 교체와 작업 소비 완료는 별개이며, 재전달은 각 메시징 경계와 소비자의 완료 규칙에 따릅니다.
 
 | 실행 대상 | Deployment 수 | 평시 Pod 수 |
 | --- | ---: | ---: |
-| Frontend, 인증/여행/사진 API, WebSocket, HTTP FastAPI | 6개 | 두 AZ에 각 1개씩, 총 12개 |
-| 사진 변환, Kafka 결과 반영, AI 작업 조정 Worker | 3개 | 두 AZ에 각 1개씩, 총 6개 |
+| Frontend, 인증/여행/사진 API, WebSocket, AI FastAPI | 6개 | 두 AZ에 각 1개씩, 총 12개 |
+| 사진 변환 Worker, Kafka 결과 반영 Worker | 2개 | 두 AZ에 각 1개씩, 총 4개 |
 | 임베딩 GPU Worker | 1개 | 평시 1개, 적체 시 최대 2개 |
 
-여행마다 Kubernetes `Job`을 만들지는 않습니다. 피크 한 시간 여행 약 36,700건에 사진 10장 단위를 적용하면 사진 작업만 약 55만~73만 건입니다. 이 단위마다 Pod를 만들면 생성/종료 대상이 작업 수만큼 늘고, GPU에서는 모델도 새 Pod마다 준비해야 합니다. [대기열 기반 `ScaledJob`](https://keda.sh/docs/latest/concepts/scaling-jobs/) 대신 준비된 Worker가 여러 작업을 이어서 소비하도록 했습니다.
+여행마다 Kubernetes `Job`을 만들지는 않습니다. 피크 한 시간 여행 약 36,700건에 사진 10장 단위를 적용하면 사진 작업만 약 55만~73만 건입니다. 이 작업마다 Pod를 생성하기보다 이미 실행 중인 Worker가 대기열에서 가져옵니다. [`Job`은 완료 후 종료되는 작업](https://kubernetes.io/docs/concepts/workloads/controllers/job/)에, [`Deployment`는 교체 가능한 Pod를 계속 유지하는 작업](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/)에 맞습니다.
 
-### 8.2 Pod가 종료돼도 작업을 다시 처리하는 경계
-
-Pod가 처리 중 종료되면 메시지나 작업을 다시 가져올 수 있어야 합니다. **메시지 소비 완료와 여행 처리 완료는 다릅니다.** 여행 완료 결과는 Backend가 MySQL에 저장한 뒤 Kafka Offset을 Commit합니다.
-
-| 실행 역할 | 작업 출처 | 소비를 완료 처리하는 시점 | 처리 중 Pod가 종료되면 |
-| --- | --- | --- | --- |
-| 사진 변환 Worker | SQS | 변환 결과를 S3에 저장하고 Kafka 발행을 확인한 뒤 SQS 삭제 | Visibility Timeout 뒤 재전달. 중복 발행은 작업 ID로 처리 |
-| AI 작업 조정 Worker | Kafka 요청 Topic | ZSET에 작업 ID 등록 후 Offset Commit | Commit 전 재소비. 작업 ID로 중복 등록 방지 |
-| AI 작업 조정 Worker | 스토리 처리 ZSET | VLM 결과의 Kafka 발행 확인 후 대기 작업 제거 | Heartbeat 만료 뒤 재선점. 중복 결과는 Backend가 작업 ID로 처리 |
-| 임베딩 GPU Worker | 사진 처리 ZSET | 사진 결과를 보존하고 상태를 갱신한 뒤 대기 작업 제거 | Heartbeat 만료 뒤 다른 Worker가 재선점 |
-| Backend 결과 반영 Worker | Kafka 완료 Topic | MySQL 반영 후 Offset Commit | Commit 전 재소비. 작업 ID로 중복 반영 방지 |
-
-Kafka Offset을 Commit한 뒤 AI Redis의 작업이 사라지는 경우는 Kafka 재소비로 복구되지 않습니다. 이때는 3절의 MySQL 작업 기록을 기준으로 Backend가 재발행합니다.
-
-AI 작업 조정 Worker는 두 AZ에서 실행하지만 RunPod VLM은 한 대입니다. 스토리 ZSET 작업은 AI Redis의 단일 Lease를 획득한 Pod만 VLM에 전달합니다. 실행 중 Heartbeat로 Lease를 연장하고, Pod가 종료되면 만료 후 다른 Pod가 재선점합니다.
-
-### 8.3 두 대 상한에서 GPU Pod 교체
-
-`gpu` Node Group은 `g4dn.xlarge`를 평시 1대, 최대 2대 사용합니다. GPU Node에는 **AL2023 NVIDIA AMI**를 사용하고, 별도의 [NVIDIA Device Plugin](https://docs.aws.amazon.com/eks/latest/userguide/device-management-nvidia-dra-device-plugin.html)이 GPU를 `nvidia.com/gpu` 자원으로 노출하게 합니다.
-
-GPU Node에는 전용 Label과 `NoSchedule` Taint를 지정합니다. 임베딩 Pod는 해당 `nodeSelector`와 Toleration을 함께 사용하고 `resources.limits.nvidia.com/gpu: 1`을 지정합니다. 일반 Pod가 GPU Node의 CPU/Memory 자리를 차지하지 않으며, 임베딩 Pod 한 개가 Node의 GPU 한 개를 사용합니다.
-
-GPU Deployment의 교체 설정은 **`maxSurge: 0`, `maxUnavailable: 1`**로 둡니다.
-
-- 평시 1개 Pod를 교체할 때는 기존 작업을 멈춘 뒤 새 Pod를 띄우므로 임베딩이 잠시 지연됩니다.
-- 2개 실행 중에는 한 개씩 교체해 나머지 한 개가 작업을 계속합니다.
-
-새 Pod를 먼저 띄우는 방식은 평시에도 두 번째 GPU Node를 추가로 준비해야 하고, 이미 2대가 실행 중이면 세 번째 GPU 자리가 없어 배포가 대기합니다. 비용 상한을 지키는 대신 작업 재선점과 처리 지연을 받아들입니다.
+임베딩 Pod는 `nvidia.com/gpu: 1`을 요청해 `g4dn.xlarge` GPU Node 한 대에 하나씩 배치합니다. 평시 GPU Node가 한 대라면 새 GPU Pod를 먼저 띄우는 무중단 교체는 불가능하며, 배포 중 임베딩 중단과 작업 재선점을 허용합니다. [GPU 리소스 요청](https://kubernetes.io/docs/tasks/manage-gpus/scheduling-gpus/)
