@@ -1,21 +1,23 @@
-## 버전
+## 사진 정리 발행 방식
 
-| 버전 | 사진 정리 발행 방식 | 적용 시점 |
+BE는 업로드 묶음(10장)의 사본 생성이 끝날 때마다 `photos_ready`, 마지막 묶음 뒤 `process`를 발행. v2부터 적용 *(10/13, 기존 v2.1 계획을 v2로 당김)*
+
+| 메시지 | 발행 시점 | AI 처리 |
 | --- | --- | --- |
-| v2.0 | 사진 전체 업로드와 사본 생성이 끝난 뒤 `process` 한 번. AI가 이때 전체 다운로드와 임베딩 | v2 첫 구현 |
-| v2.1 | 업로드 묶음(10장)마다 `photos_ready` 추가 발행, AI가 업로드 중 임베딩 선처리. `process`는 v2.0과 같은 형식 | BE 업로드 개선과 함께 |
+| `photos_ready` | 업로드 묶음(10장)의 사본 생성 직후 | 업로드 중 임베딩 선처리. 유실되거나 처리하지 않아도 결과는 같음 |
+| `process` | 마지막 묶음의 `photos_ready` 발행 뒤 한 번 | 임베딩되지 않은 사진만 임베딩하고 판정 |
 
-v2.1은 메시지 종류 하나를 더하는 변경이라 v2.0의 `process`, 진행률 조회, 결과 발행, 검색은 그대로 유지
+`photos_ready`를 선처리할지는 AI 내부 동작이라 BE 계약에 영향 없음. 기준선 측정 기간에는 선처리를 끄고 `process` 때 전부 처리
 
 ## v1 대비 변경 요약
 
 | 항목 | v1 | v2 |
 | --- | --- | --- |
-| 사진 정리 접수 | `POST /trips/{trip_id}/process`, 동기 | Kafka `ai-jobs`에 `process` 메시지 발행, v2.1부터 `photos_ready` 추가 |
-| 스토리 생성 접수 | `POST /trips/{trip_id}/story`, 202 | Kafka `ai-jobs`에 `story` 메시지 발행 |
+| 사진 정리 접수 | `POST /trips/{trip_id}/process`, 동기 | Kafka 요청 토픽(`trip-create`, `trip-update`)에 `photos_ready`와 `process` 발행 |
+| 스토리 생성 접수 | `POST /trips/{trip_id}/story`, 202 | Kafka 요청 토픽(`story-create`)에 `story` 발행 |
 | 진행률 확인 | 정리는 동기 응답, 스토리는 `GET` 폴링 | `GET` 2초 폴링, 상태와 진행률만 반환 |
-| 결과 수신 | 정리 POST 응답, 스토리 `GET` 응답 | Kafka `ai-results`, 종료 상태(`COMPLETED`, `FAILED`, `CANCELED`)마다 AI가 발행. `result` 형식은 v1과 같음 |
-| 업로드 중 선처리 | 없음 | v2.0 없음, v2.1부터 업로드 묶음마다 `photos_ready`로 임베딩 선처리 |
+| 결과 수신 | 정리 POST 응답, 스토리 `GET` 응답 | 요청 토픽에 대응하는 결과 토픽, 종료 상태(`COMPLETED`, `FAILED`, `CANCELED`)마다 AI가 발행. `result` 형식은 v1과 같음 |
+| 업로드 중 선처리 | 없음 | 업로드 묶음마다 `photos_ready`로 임베딩 선처리 |
 | 사진 추가 재처리 | `existing_places`로 기존 폴더 대응 | 기존 사진과 새 사진 전부를 원본 값으로 다시 정리, 결과로 기존 폴더 통째 대체 |
 | 검색 | `/query/parse`, `/query/search` 동기 | 동기 유지. `/query/parse`의 `trip_id` 삭제(검색 범위는 항상 전체 여행), 요청 필드 보강(제안) |
 
@@ -25,11 +27,11 @@ v2.1은 메시지 종류 하나를 더하는 변경이라 v2.0의 `process`, 진
 
 | 방식 | 대상 | 기능 | 비고 |
 | --- | --- | --- | --- |
-| Kafka | `ai-jobs`, `type: photos_ready` | 업로드 묶음의 임베딩 선처리 | v2.1부터, BE 이미지 워커가 발행 |
-| Kafka | `ai-jobs`, `type: process` | 사진 정리, 사진 추가 재처리 | BE API가 발행 |
-| Kafka | `ai-jobs`, `type: story` | 스토리 생성 | BE API가 발행 |
-| Kafka | `ai-results`, `type: process_result` | 정리 결과 | AI가 발행, BE가 소비 |
-| Kafka | `ai-results`, `type: story_result` | 스토리 결과 | AI가 발행, BE가 소비 |
+| Kafka | `{env}.yeodam.trip-create.request`, `type: photos_ready`, `process` | 여행 생성 뒤 사진 정리 | `photos_ready`는 BE 이미지 워커, `process`는 BE API가 발행 |
+| Kafka | `{env}.yeodam.trip-update.request`, `type: photos_ready`, `process` | 사진 추가 재처리 | 같음 |
+| Kafka | `{env}.yeodam.story-create.request`, `type: story` | 스토리 생성 | BE API가 발행 |
+| Kafka | `{env}.yeodam.trip-create.result`, `{env}.yeodam.trip-update.result`, `type: process_result` | 정리 결과 | AI가 발행, BE가 소비 |
+| Kafka | `{env}.yeodam.story-create.result`, `type: story_result` | 스토리 결과 | AI가 발행, BE가 소비 |
 | GET | `/trips/{trip_id}/process` | 정리 상태와 진행률 조회 | 2초 폴링 |
 | DELETE | `/trips/{trip_id}/process` | 정리 취소 | |
 | GET | `/trips/{trip_id}/story` | 스토리 상태와 진행률 조회 | 2초 폴링 |
@@ -46,14 +48,16 @@ v2.1은 메시지 종류 하나를 더하는 변경이라 v2.0의 `process`, 진
 
 | 항목 | 값 |
 | --- | --- |
-| Kafka 토픽 | 요청 `ai-jobs`(BE → AI), 결과 `ai-results`(AI → BE). 토픽마다 메시지 `type`으로 구분, 메시지 키는 `trip_id` |
-| 결과 전달 | 종료 상태마다 `ai-results`에 한 번 발행, 최소 한 번 전달이라 같은 메시지가 다시 올 수 있음. BE는 `execution_id`로 중복을 무시하고, 현재 실행이 아닌 `execution_id`의 결과도 무시 |
+| Kafka 토픽 | 요청 토픽 `{env}.yeodam.{trip-create, trip-update, story-create}.request`(BE → AI), 결과 토픽 `{env}.yeodam.{trip-create, trip-update, story-create}.result`(AI → BE). `{env}`는 `staging`, `prod` 등 환경명. 토픽 안에서는 메시지 `type`으로 구분 |
+| 토픽 설정 | 업무 토픽 파티션 2개, 보존 7일. DLT는 `요청 토픽명-dlt`, 파티션 2개, 보존 30일 |
+| 메시지 키 | `trip_id`의 문자열 값. 같은 실행의 `photos_ready`와 `process`는 같은 요청 토픽 |
+| 결과 전달 | 요청 토픽에 대응하는 결과 토픽(`trip-create.request` → `trip-create.result`)으로 종료 상태마다 한 번 발행. 최소 한 번 전달이라 같은 메시지가 다시 올 수 있음. BE는 `execution_id`로 중복을 무시하고, 현재 실행이 아닌 `execution_id`의 결과도 무시 |
 | 인증 | HTTP는 `Authorization: Bearer {API_KEY}`, 없거나 틀리면 401. Kafka 인증 방식은 클라우드와 협의 |
 | 시각 | ISO 8601, KST 오프셋 포함 `2026-10-12T06:14:00+09:00`. 날짜 전용은 `YYYY-MM-DD` |
 | 식별자 | `trip_id`, `trip_place_id`, `trip_attachment_id`는 백엔드 DB 값. 작업은 `trip_id`와 종류(정리, 스토리)로 식별 |
 | 실행 식별 | `execution_id`는 BE가 실행마다 새로 발급. 같은 실행의 메시지는 같은 값. AI는 모든 응답에 그대로 반환 |
 | 작업 규칙 | 여행과 종류당 진행 중 작업 1개. BE는 진행 중이면 발행하지 않음. 그래도 오면 AI는 새 메시지를 무시 |
-| 재시도 | `ai-results`의 `FAILED` 수신 뒤 BE가 새 `execution_id`로 `process` 또는 `story`만 재발행 |
+| 재시도 | 결과 토픽의 `FAILED` 수신 뒤 BE가 새 `execution_id`로 `process` 또는 `story`만 재발행 |
 | 오류 본문 | `{ "error": { "code", "message", "detail" } }` |
 
 | 오류 코드 | 전달 | 상황 |
@@ -70,7 +74,21 @@ v2.1은 메시지 종류 하나를 더하는 변경이라 v2.0의 `process`, 진
 | `TIMEOUT` | 작업 FAILED | 처리 시간 상한 초과, 정리와 스토리 모두 5분 |
 | `INTERNAL_ERROR` | HTTP 500 또는 작업 FAILED | 그 외 |
 
-작업 FAILED의 오류는 `ai-results` `FAILED` 메시지의 `error`로 전달. v1의 `DUPLICATE_TASK`(409)와 `RATE_LIMITED`(429)는 접수가 큐로 바뀌어 사용하지 않음
+작업 FAILED의 오류는 결과 토픽 `FAILED` 메시지의 `error`로 전달. v1의 `DUPLICATE_TASK`(409)와 `RATE_LIMITED`(429)는 접수가 큐로 바뀌어 사용하지 않음
+
+### 요청 메시지 처리 실패, 제안
+
+BE와 합의 전인 제안. AI는 요청 토픽을 읽고 결과 토픽과 요청 DLT에 씀
+
+| 상황 | 처리 |
+| --- | --- |
+| JSON 파싱 불가, `trip_id`나 `execution_id` 없음 | 요청 DLT로 격리. 결과를 보낼 대상을 알 수 없음 |
+| 파싱은 되나 필드 검증 실패 | 결과 토픽에 `FAILED`(`INVALID_REQUEST`). BE가 해당 실행을 바로 종료 |
+| AI 내부 일시 오류(Redis 연결 실패 등) | offset을 commit하지 않고 재시도, DLT로 보내지 않음 |
+| 같은 실행의 중복 수신 | 무시 |
+| 정상 접수 뒤 분석 실패 | 결과 토픽에 `FAILED` |
+
+DLT 메시지에는 원본과 함께 오류 코드, 원본 토픽, 파티션, offset을 헤더로 기록. DLT 재처리 정책은 미정
 
 ---
 
@@ -78,29 +96,15 @@ v2.1은 메시지 종류 하나를 더하는 변경이라 v2.0의 `process`, 진
 
 ### 메시지 발행 순서
 
-**v2.0**
-
 ```
-여행 생성
-  (사진 200장 업로드와 사본 생성 완료)
-  process       사진 200장 전부
-
-여행 수정, 사진 추가
-  (새 사진 업로드와 사본 생성 완료)
-  process       삭제되지 않은 기존 사진 전부 + 새 사진
-```
-
-**v2.1**
-
-```
-여행 생성
+여행 생성, 요청 토픽 trip-create.request
   photos_ready  batch_no 1    사진 101에서 110
   photos_ready  batch_no 2    사진 111에서 120
   ...
   photos_ready  batch_no 20   사진 291에서 300
   process       사진 200장 전부
 
-여행 수정, 사진 추가
+여행 수정, 사진 추가, 요청 토픽 trip-update.request
   photos_ready  batch_no 1    새 사진 315에서 324
   photos_ready  batch_no 2    새 사진 325에서 334
   process       삭제되지 않은 기존 사진 전부 + 새 사진
@@ -108,19 +112,16 @@ v2.1은 메시지 종류 하나를 더하는 변경이라 v2.0의 `process`, 진
 
 ### process, BE API → AI
 
-v1 요청 본문에 `type`, `trip_id` 추가, `existing_places` 삭제. 형식은 v2.0과 v2.1이 같음
+v1 요청 본문에 `type`, `trip_id` 추가, `existing_places` 삭제
 
-| 버전 | 발행 시점 | AI 처리 |
-| --- | --- | --- |
-| v2.0 | 사진 전체 업로드와 사본 생성이 끝난 뒤 한 번 | 사진 전부 다운로드, 임베딩, 판정 |
-| v2.1 | 마지막 묶음의 `photos_ready` 발행 뒤 한 번 | 이미 임베딩된 사진은 건너뛰고 빠진 사진만 임베딩, 판정 |
+마지막 묶음의 `photos_ready` 발행 뒤 한 번 발행. AI는 이미 임베딩된 사진은 건너뛰고 빠진 사진만 임베딩한 뒤 판정
 
 | 필드 | 타입 | 설명 |
 | --- | --- | --- |
 | type | `string` | `"process"` |
 | trip_id | `number` | |
 | execution_id | `string` | 실행마다 새로 발급 |
-| trigger | `string` | `TRIP_CREATED` 여행 생성 뒤 첫 정리, `PHOTOS_ADDED` 사진 추가 뒤 재정리. 로그와 측정용, AI 처리 방식은 같음 |
+| trigger | `string` | `TRIP_CREATED` 여행 생성 뒤 첫 정리, `PHOTOS_ADDED` 사진 추가 뒤 재정리. 로그와 측정용, AI 처리 방식은 같음. 결과 토픽은 요청 토픽 기준으로 정함 |
 | trip_name | `string` | 1에서 10자 |
 | period | `object` | `start_date`, `end_date` |
 | regions | `object[]` | 여행 지역 좌표, `trip_regions` 값 |
@@ -154,11 +155,9 @@ v1 요청 본문에 `type`, `trip_id` 추가, `existing_places` 삭제. 형식�
 }
 ```
 
-### photos_ready, BE 이미지 워커 → AI, v2.1
+### photos_ready, BE 이미지 워커 → AI
 
-v2.0에서는 발행하지 않음
-
-업로드 묶음의 1024 사본 생성이 끝난 직후 발행. 사본 생성 전에 발행하면 다운로드 실패. 유실되거나 늦어도 `process` 때 빠진 사진을 임베딩하므로 결과는 같음
+업로드 묶음(10장)의 1024 사본 생성이 끝난 직후 발행. 사본 생성 전에 발행하면 다운로드 실패. 유실되거나 늦어도 `process` 때 빠진 사진을 임베딩하므로 결과는 같음
 
 | 필드 | 타입 | 설명 |
 | --- | --- | --- |
@@ -189,7 +188,7 @@ v2.0에서는 발행하지 않음
 | --- | --- |
 | execution_id | 새로 발급, 생성 때 값 재사용 금지 |
 | trigger | `PHOTOS_ADDED` |
-| photos_ready | v2.1부터, 새 사진만 |
+| photos_ready | 새 사진만 |
 | attachments | 삭제되지 않은 기존 사진 전부(미분류 포함) + 새 사진 |
 | 기존 사진 taken_at | `initial_attachment_upload_items.taken_at_with_offset`의 원본. `trip_attachments.taken_at`은 AI 보정값이라 사용 금지 |
 | 기존 사진 좌표 | `region_origin`이 `EXIF`면 저장된 좌표, 그 외는 null |
@@ -202,7 +201,7 @@ AI가 만든 값(보정 시각, 추론 좌표)을 보내면 시각 이중 보정
 
 `GET /trips/{trip_id}/process`
 
-결과 본문은 반환하지 않음. 종료 상태가 되면 결과는 `ai-results`로 수신
+결과 본문은 반환하지 않음. 종료 상태가 되면 결과는 결과 토픽으로 수신
 
 **Response 200**
 
@@ -223,7 +222,7 @@ AI가 만든 값(보정 시각, 추론 좌표)을 보내면 시각 이중 보정
 
 ### 정리 결과, AI → BE
 
-Kafka `ai-results`, `type: process_result`. 작업이 종료 상태가 된 직후 발행
+Kafka 결과 토픽(`trip-create.result` 또는 `trip-update.result`, 요청 토픽 기준), `type: process_result`. 작업이 종료 상태가 된 직후 발행
 
 | 필드 | 타입 | 설명 |
 | --- | --- | --- |
@@ -325,7 +324,7 @@ Kafka `ai-results`, `type: process_result`. 작업이 종료 상태가 된 직�
 { "trip_id": 77, "execution_id": "a3f9c2e1", "status": "CANCELED" }
 ```
 
-대기 중이면 즉시 취소, 실행 중이면 다음 단계 경계에서 중단. 중단이 끝나면 `ai-results`에 `CANCELED` 발행
+대기 중이면 즉시 취소, 실행 중이면 다음 단계 경계에서 중단. 중단이 끝나면 결과 토픽에 `CANCELED` 발행
 
 ---
 
@@ -389,7 +388,7 @@ v1 요청 본문에 `type`, `trip_id`, `execution_id` 추가
 
 ### 스토리 결과, AI → BE
 
-Kafka `ai-results`, `type: story_result`. 필드는 정리 결과와 같고 `type`과 `result` 형식만 다름. `FAILED`, `CANCELED` 메시지도 정리와 같은 형식
+Kafka `story-create.result`, `type: story_result`. 필드는 정리 결과와 같고 `type`과 `result` 형식만 다름. `FAILED`, `CANCELED` 메시지도 정리와 같은 형식
 
 **스토리 result**
 
@@ -405,7 +404,7 @@ Kafka `ai-results`, `type: story_result`. 필드는 정리 결과와 같고 `typ
 | blocks[].day_label | `string` | 최대 40자, `N째 날, 장소명` |
 | blocks[].detail_summary | `string` | 최대 40자, 사진 캡션 |
 | blocks[].memo | `string` | 최대 125자, 사진 서술 문장 |
-| verification | `object` | `passed`, `retry_count` |
+| verification | `object` | `passed`, `retry_count`. 로그용, BE 저장 불필요 |
 
 ```json
 {
@@ -586,7 +585,9 @@ LLM 분해 실패 시. 조건을 못 뽑았으므로 BE는 날짜와 지역 필�
 
 | 항목 | 협의 대상 |
 | --- | --- |
-| Kafka 인증 방식, 토픽 설정(파티션 수, 보존 기간) | 클라우드 |
+| Kafka 인증, 복제 수와 `min.insync.replicas`, AI consumer group 이름 | 클라우드 |
+| 요청 메시지 처리 실패 규칙(DLT와 FAILED의 경계, 위 제안), DLT 재처리 정책 | BE |
+| `trigger`와 요청 토픽의 중복, 결과 토픽을 요청 토픽 기준으로 정하는 것 | BE |
 | 사진 상한 200장이 기존 사진과 새 사진 합산인지 | BE, FE |
 | 질의 분해 출력 형식, 폴더 이름(`place_name`) 조건 포함 여부(D-3) | BE |
 | `reference_date`, `parsed`, 검색 `query`와 `candidates` 형식 변경 | BE |
