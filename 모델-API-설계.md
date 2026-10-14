@@ -439,7 +439,7 @@ Kafka `story-create.result`, `type: story_result`. 필드는 정리 결과와 �
 ② BE → AI      POST /query/parse 요청    질문, 오늘 날짜
 ③ AI           LLM으로 의도 분류와 조건 추출
 ④ AI → BE      /query/parse 응답          intent, 날짜 범위, 지역, 사진 내용 조건
-⑤ BE           DB 필터                    사용자의 전체 여행 중 권한, 날짜, 지역으로 후보 사진 선별
+⑤ BE           DB 필터                    사용자의 전체 여행 중 장소 폴더에 배정된 사진에서 권한, 날짜, 지역으로 후보 선별
 ⑥ BE → AI      POST /query/search 요청   질문, 분해 결과, 후보 사진
 ⑦ AI           질문 임베딩 → 후보 안 유사도 측정 → 컷오프
                QUESTION이면 상위 k장과 질문으로 VLM 답변
@@ -512,7 +512,7 @@ LLM 분해 실패 시. 조건을 못 뽑았으므로 BE는 날짜와 지역 필�
 | query | `string` | 제안 추가. 사용자 질문 원문, `QUESTION` 답변 생성에 사용 |
 | intent | `string` | 분해 결과 |
 | visual_query | `string` \| `null` | 분해 결과. null이면 `query`로 임베딩 |
-| candidates | `object[]` | 제안 변경(v1은 `candidate_attachment_ids`). BE가 좁힌 후보, 빈 배열이면 결과 없음 |
+| candidates | `object[]` | 제안 변경(v1은 `candidate_attachment_ids`). BE가 좁힌 후보, 빈 배열이면 결과 없음. 정리에서 장소 폴더에 배정된 사진만 대상, 미분류(위치 불명, 기간 밖, 흐림, 중복)는 제외 *(10/14)* |
 | candidates[].trip_attachment_id | `number` | |
 | candidates[].analyze_storage_key | `string` | `QUESTION` 답변 때 VLM에 넘길 사진 |
 | candidates[].taken_at | `string` \| `null` | 답변 문맥, "언제" 질문용 |
