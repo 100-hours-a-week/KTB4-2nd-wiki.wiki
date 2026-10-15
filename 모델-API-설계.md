@@ -484,14 +484,14 @@ Kafka `story-create.result`, `type: story_result`. 필드는 정리 결과와 �
 
 ```json
 { "intent": "SEARCH", "date_from": "2025-09-01", "date_to": "2025-11-30",
-  "region_names": ["속초"], "visual_query": "바다", "parsed": true }
+  "region_names": ["강원특별자치도 속초시"], "visual_query": "바다", "parsed": true }
 ```
 
 질문 "작년 가을 속초에서 뭐 먹었지?", QUESTION
 
 ```json
 { "intent": "QUESTION", "date_from": "2025-09-01", "date_to": "2025-11-30",
-  "region_names": ["속초"], "visual_query": "먹은 음식", "parsed": true }
+  "region_names": ["강원특별자치도 속초시"], "visual_query": "먹은 음식", "parsed": true }
 ```
 
 LLM 분해 실패 시. 조건을 못 뽑았으므로 BE는 날짜와 지역 필터 없이 전체 여행을 후보로 하고, AI는 질문 원문으로 임베딩 검색
