@@ -41,6 +41,7 @@ BE는 업로드 묶음(10장)의 사본 생성이 끝날 때마다 `photos_ready
 | POST | `/trips/{trip_id}/story/rewrite` | 분위기 변경 미리보기 | v1 명세와 같음, 동기 |
 | POST | `/trips/{trip_id}/attachments/similar` | 유사 사진 후보 | v1 명세와 같음, 동기 |
 | GET | `/health` | 헬스체크 | ECS 헬스체크용 |
+| GET | `/runpod/status` | RunPod 생성 서버의 Pod 상태와 생성 모델 준비 여부 | FE 표시용, BE가 호출 |
 
 삭제: `POST /trips/{trip_id}/process`, `POST /trips/{trip_id}/story`
 
@@ -580,6 +581,28 @@ LLM 분해 실패 시. 조건을 못 뽑았으므로 BE는 날짜와 지역 필�
 ## 헬스체크
 
 `GET /health`, v1 명세와 같은 필드. worker 상시 가동으로 `idle_seconds` 기반 정지 판단은 사용하지 않음
+
+## RunPod 상태
+
+`GET /runpod/status`, BE → AI. 스토리 생성과 검색(질의 해석, 답변)이 사용하는 RunPod 생성 서버의 상태. AI는 결과를 10초 동안 재사용하며, RunPod나 생성 서버가 응답하지 않아도 200으로 응답
+
+**Response 200**
+
+| 필드 | 타입 | 설명 |
+| --- | --- | --- |
+| running | `boolean` \| `null` | Pod가 켜진 상태면 true, 꺼진 상태(`EXITED`, `TERMINATED`)면 false, RunPod 상태를 읽지 못하면 null |
+| ready | `boolean` | 생성 모델이 요청을 받을 수 있으면 true |
+
+| running | ready | 의미 |
+| --- | --- | --- |
+| false | false | 꺼짐 |
+| true | false | 켜졌지만 아직 사용 불가. 보통 모델 적재 중이며 재시작 시 약 3분 |
+| true | true | 사용 가능 |
+| null | true 또는 false | Pod 상태를 알 수 없음, `ready`로 판단 |
+
+```json
+{ "running": true, "ready": false }
+```
 
 ## 미정
 
