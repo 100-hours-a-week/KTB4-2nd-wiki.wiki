@@ -41,7 +41,6 @@ BE는 업로드 묶음(10장)의 사본 생성이 끝날 때마다 `photos_ready
 | POST | `/trips/{trip_id}/story/rewrite` | 분위기 변경 미리보기 | v1 명세와 같음, 동기 |
 | POST | `/trips/{trip_id}/attachments/similar` | 유사 사진 후보 | v1 명세와 같음, 동기 |
 | GET | `/health` | 헬스체크 | ECS 헬스체크용 |
-| GET | `/runpod/status` | RunPod 생성 서버의 Pod 상태와 생성 모델 준비 여부 | FE 표시용, BE가 호출 |
 
 삭제: `POST /trips/{trip_id}/process`, `POST /trips/{trip_id}/story`
 
@@ -255,14 +254,14 @@ Kafka 결과 토픽(`trip-create.result` 또는 `trip-update.result`, 요청 토
 | places[].attachments[].evaluation | `number` | 품질 점수 0에서 100, 선명도 기반 |
 | unclassified | `object[]` | 폴더에 넣지 않은 사진 |
 | unclassified[].trip_attachment_id | `number` | |
-| unclassified[].issue | `string` | `UNCLEAR_LOCATION`(위치 불명, 여행 기간 밖), `BLURRY`, `DUPLICATED` |
-| unclassified[].place_id | `string` \| `null` | 복구 대상 폴더, `BLURRY`와 `DUPLICATED`는 필수 |
-| unclassified[].duplicate_of_attachment_id | `number` \| `null` | `DUPLICATED`일 때 원본 |
+| unclassified[].issue | `string` | `UNCLEAR_LOCATION`(위치 불명, 여행 기간 밖), `BLURRY`(흐림), `DUPLICATED`(중복). 흐림을 먼저 판정하고, 중복은 같은 장소 사진끼리 또는 위치 불명 사진끼리만 비교 *(10/20 Q1)* |
+| unclassified[].place_id | `string` \| `null` | 복구 대상 폴더. `UNCLEAR_LOCATION`은 null, 위치 불명 사진의 `BLURRY`와 `DUPLICATED`도 null *(10/20 Q1)* |
+| unclassified[].duplicate_of_attachment_id | `number` \| `null` | `DUPLICATED`일 때 원본. 위치 불명 사진의 중복이면 원본도 `UNCLEAR_LOCATION` 사진 |
 | unclassified[].taken_at | `string` \| `null` | |
 | unclassified[].latitude | `number` \| `null` | |
 | unclassified[].longitude | `number` \| `null` | |
 | unclassified[].region_origin | `string` | `EXIF`, `INFERRED`, `UNKNOWN` |
-| unclassified[].evaluation | `number` \| `null` | |
+| unclassified[].evaluation | `number` \| `null` | 품질 점수, `UNCLEAR_LOCATION`만 null |
 | failed | `object[]` | 정상 경로에서는 빈 배열 |
 | clock_offsets | `object[]` | 기기별 적용한 날짜 보정 |
 | clock_offsets[].device_model | `string` | |
@@ -290,7 +289,10 @@ Kafka 결과 토픽(`trip-create.result` 또는 `trip-update.result`, 요청 토
     "unclassified": [
       { "trip_attachment_id": 211, "issue": "BLURRY", "place_id": "p1", "duplicate_of_attachment_id": null,
         "taken_at": "2026-10-12T06:20:00+09:00", "latitude": 33.4580, "longitude": 126.9423,
-        "region_origin": "EXIF", "evaluation": 31 }
+        "region_origin": "EXIF", "evaluation": 31 },
+      { "trip_attachment_id": 212, "issue": "BLURRY", "place_id": null, "duplicate_of_attachment_id": null,
+        "taken_at": null, "latitude": null, "longitude": null,
+        "region_origin": "UNKNOWN", "evaluation": 12 }
     ],
     "failed": [],
     "clock_offsets": [ { "device_model": "Canon EOS M50", "days": 3, "matched_pairs": 5 } ]
@@ -545,8 +547,8 @@ LLM 분해 실패 시. 조건을 못 뽑았으므로 BE는 날짜와 지역 필�
 | attachments | `object[]` | 유사도순, 임계값 미달은 제외, 없으면 빈 배열. `SEARCH`는 최대 `limit`, `QUESTION`은 VLM에 넣은 상위 k장이며 답변의 근거 |
 | attachments[].trip_attachment_id | `number` | |
 | attachments[].score | `number` | 상대 순위용 |
-| answer | `string` \| `null` | `QUESTION`이고 답변 생성에 성공했을 때만 |
-| answer_error | `string` \| `null` | `QUESTION`인데 답변 생성 실패, `VLM_UNAVAILABLE`, `TIMEOUT`, `NO_EVIDENCE`. 사진 목록은 그대로 반환 |
+| answer | `string` \| `null` | `QUESTION`이고 근거 사진으로 답할 수 있을 때만, 두세 문장. 확인 불가 문장은 붙이지 않음 *(10/20 Q10)* |
+| answer_error | `string` \| `null` | `QUESTION`인데 답변이 없을 때, `VLM_UNAVAILABLE`, `TIMEOUT`, `NO_EVIDENCE`. `NO_EVIDENCE`는 컷오프를 통과한 근거 사진이 없거나, 근거 사진으로 질문에 답할 수 없다고 판단한 경우 *(10/20 Q10)*. 사진 목록은 그대로 반환 |
 
 ```json
 {
@@ -581,28 +583,6 @@ LLM 분해 실패 시. 조건을 못 뽑았으므로 BE는 날짜와 지역 필�
 ## 헬스체크
 
 `GET /health`, v1 명세와 같은 필드. worker 상시 가동으로 `idle_seconds` 기반 정지 판단은 사용하지 않음
-
-## RunPod 상태
-
-`GET /runpod/status`, BE → AI. 스토리 생성과 검색(질의 해석, 답변)이 사용하는 RunPod 생성 서버의 상태. AI는 결과를 10초 동안 재사용하며, RunPod나 생성 서버가 응답하지 않아도 200으로 응답
-
-**Response 200**
-
-| 필드 | 타입 | 설명 |
-| --- | --- | --- |
-| running | `boolean` \| `null` | Pod가 켜진 상태면 true, 꺼진 상태(`EXITED`, `TERMINATED`)면 false, RunPod 상태를 읽지 못하면 null |
-| ready | `boolean` | 생성 모델이 요청을 받을 수 있으면 true |
-
-| running | ready | 의미 |
-| --- | --- | --- |
-| false | false | 꺼짐 |
-| true | false | 켜졌지만 아직 사용 불가. 보통 모델 적재 중이며 재시작 시 약 3분 |
-| true | true | 사용 가능 |
-| null | true 또는 false | Pod 상태를 알 수 없음, `ready`로 판단 |
-
-```json
-{ "running": true, "ready": false }
-```
 
 ## 미정
 
