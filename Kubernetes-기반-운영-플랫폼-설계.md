@@ -161,15 +161,19 @@ EKS 제어부는 표준 지원 기준 **월 약 $73**(730시간)이며, Node/EBS
 
 ### 5.2 Node는 Managed Node Group으로 운영
 
-**AMI 적용 시점과 GPU/Kafka의 교체 절차를 팀이 관리하도록 Managed Node Group을 선택했습니다.** GPU는 최대 두 대, Kafka는 EBS를 사용하는 조건으로 비교했습니다.
+**추가 Node 관리 요금과 계획된 교체 시점을 기준으로 Managed Node Group을 선택했습니다.** GPU는 최대 두 대, Kafka는 EBS를 사용하는 조건으로 비교했습니다.
 
 | 실행 방식 | 관리 범위 | 여담에서의 운영 조건 |
 | --- | --- | --- |
 | [EKS on Fargate](https://docs.aws.amazon.com/eks/latest/userguide/fargate.html) | AWS가 Pod 실행 기반 관리 | GPU/EBS/DaemonSet 미지원, EC2 병행 필요 |
-| [EKS Auto Mode](https://docs.aws.amazon.com/eks/latest/userguide/automode.html) | Node 확장/교체와 주요 드라이버 관리 | GPU/고정 용량 지원, Node 수명 최대 21일 |
-| [Managed Node Group](https://docs.aws.amazon.com/eks/latest/userguide/managed-node-groups.html) | EC2 그룹 생성과 Update 시 교체 자동화 | AMI/Addon과 Autoscaler는 팀이 운영 |
+| [EKS Auto Mode](https://docs.aws.amazon.com/eks/latest/userguide/automode.html) | Node 확장/교체와 주요 드라이버 관리 | EC2 외 관리 요금, Node 수명 최대 21일 |
+| [Managed Node Group](https://docs.aws.amazon.com/eks/latest/userguide/managed-node-groups.html) | EC2 그룹 생성과 Update 시 교체 자동화 | 추가 Node 관리 요금 없음, 기반 구성 직접 운영 |
 
-요청 Pod만 Fargate에 두는 혼합 구성도 가능합니다. Auto Mode도 [고정 용량 NodePool](https://docs.aws.amazon.com/eks/latest/userguide/auto-static-capacity.html)을 지원하지만, AMI 변경과 만료에 따른 자동 교체 및 별도 관리 요금이 있습니다. V3에서는 **Node 유지보수 시점을 직접 정하는 방식**을 택했습니다.
+요청 Pod만 Fargate에 두는 혼합 구성도 가능합니다. Auto Mode도 GPU와 [고정 용량 NodePool](https://docs.aws.amazon.com/eks/latest/userguide/auto-static-capacity.html)을 지원하며, Node 확장과 드라이버 관리 부담을 줄여줍니다.
+
+V3에서는 자동화에 대한 [추가 관리 요금](https://aws.amazon.com/eks/pricing/)을 내는 대신 기반 구성을 직접 운영하고, **GPU 사용량과 Kafka 복제 상태를 확인해 계획된 교체를 시작하는 방식**을 택했습니다. Auto Mode의 최대 21일 수명에 따른 교체보다, 처리 여유에 맞춰 유지보수 시점을 정하는 쪽을 우선했습니다.
+
+MNG도 보안 패치와 Node 교체는 필요합니다. 추가 관리 요금을 지불하지 않는 대신, 유지보수와 확장 도구 운영 부담을 직접 감수하는 선택입니다.
 
 - **GPU:** 평시 한 대에 새 Node 한 대를 더해, 모델 적재와 처리 준비 후 전환합니다. 짧은 추가 과금보다 임베딩 처리 유지를 우선합니다.
 - **Kafka:** 같은 AZ의 Broker/EBS 관계를 유지하며 한 대씩 교체합니다. 각 Broker의 복제 상태를 확인한 뒤 다음 Node로 진행합니다.
