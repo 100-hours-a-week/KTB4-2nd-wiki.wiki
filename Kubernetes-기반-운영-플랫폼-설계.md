@@ -121,17 +121,22 @@ Kafka에는 여행 생성/수정/스토리 생성의 요청과 완료 Topic 세 
 | 운영 요구 | ECS | Kubernetes |
 | --- | --- | --- |
 | 팀별 권한과 자원 할당량 | [IAM](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/security_iam_service-with-iam.html), Service 상한과 팀 총량 검증 | Namespace/RBAC, [ResourceQuota](https://kubernetes.io/docs/concepts/policy/resource-quotas/) |
-| 요청/연결 수와 Queue 기반 확장 | [CloudWatch와 Service Auto Scaling](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/service-auto-scaling.html) | HPA/KEDA |
+| 요청/연결 수와 Queue 기반 확장[^scaling-metrics] | [CloudWatch와 Service Auto Scaling](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/service-auto-scaling.html) | HPA/KEDA |
 | CPU/GPU 용량 분리 | Fargate와 [GPU용 ECS on EC2](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/ecs-gpu.html) | 전용 Node와 배치 정책 |
 | Kafka 설정 관리 | MSK/EC2, Topic/계정 관리 자동화 | [Strimzi 선언 리소스](https://strimzi.io/docs/operators/latest/full/overview) |
 
-ZSET 길이와 연결 수 지표는 어느 방식에서도 별도 수집이 필요합니다.
-
 ### 4.2 선택과 운영 부담
 
-**팀별 권한과 자원 예산을 Cluster 안에서 제한하도록 Kubernetes를 선택했습니다.** RBAC/ResourceQuota로 변경 범위와 requests 총량을 제한하고, 확장 정책과 Kafka 설정도 같은 선언/검토 절차로 관리합니다.
+**팀이 배포 단위를 추가하거나 증설해도 같은 권한과 자원 예산을 적용하도록 Kubernetes를 선택했습니다.** 여행 API, 결과 반영 Worker와 WebSocket은 따로 확장하지만 여행 팀의 총량 안에서 운영합니다.
+
+- **변경 권한:** 서비스 팀의 RBAC는 해당 Namespace의 애플리케이션 변경만 허용합니다. 다른 팀이나 공용 Ingress/Kafka의 변경 권한과 분리합니다.
+- **자원 총량:** ResourceQuota로 Namespace의 CPU/Memory requests를 합산하고, 할당량을 넘는 새 Pod 생성을 거부합니다. 수동 배포와 HPA/KEDA 증설에 같은 제약을 적용합니다.
+
+ECS에 별도 팀 총량 검증을 추가하는 대신, **리소스 생성 시 Cluster가 공통 정책을 적용하는 방식**을 택했습니다. 확장 정책과 Kafka Topic/계정도 KEDA/Strimzi 리소스로 선언해 같은 변경 절차로 관리합니다.
 
 대신 Control Plane과 공통 제어 기능을 실행할 Node의 상시 비용, 확장 도구와 Operator의 유지보수를 감수합니다.
+
+[^scaling-metrics]: ZSET 길이와 Socket 연결 수는 두 방식 모두 별도 수집이 필요합니다. 표는 지표 수집의 유무가 아닌 확장 정책의 관리 방식을 비교합니다.
 
 ## 5. Kubernetes 클러스터 선택
 
@@ -145,7 +150,9 @@ ZSET 길이와 연결 수 지표는 어느 방식에서도 별도 수집이 필�
 | 유지/복구 | 인증서, etcd Backup/복원과 패치 | AWS가 제어부 유지/복구 |
 | 제어부 비용 | EC2 3대/EBS/API 진입 경로 | [표준 지원 월 약 $73](https://aws.amazon.com/eks/pricing/) |
 
-제어부 장애 시 배포와 Pod 재배치가 멈추므로 제어부도 장애에 대비합니다. Node/EBS/Load Balancer 비용은 위 요금과 별도입니다.
+기존 Pod가 요청을 처리하더라도, 제어부가 중단되면 장애 Node의 대체 Pod 배치나 적체에 따른 증설을 진행하지 못합니다. 애플리케이션의 AZ 분산과 함께 **복구를 지시하는 제어부의 가용성**도 필요하다고 보았습니다.
+
+Node/EBS/Load Balancer 비용은 위 요금과 별도입니다.
 
 ### 5.2 Node는 Managed Node Group으로 운영
 
@@ -157,7 +164,10 @@ ZSET 길이와 연결 수 지표는 어느 방식에서도 별도 수집이 필�
 | [EKS Auto Mode](https://docs.aws.amazon.com/eks/latest/userguide/automode.html) | Node 확장/교체와 드라이버 관리 | EC2 외 관리 요금, Node 수명 최대 21일 |
 | [Managed Node Group](https://docs.aws.amazon.com/eks/latest/userguide/managed-node-groups.html) | EC2 그룹과 Update 시 교체 자동화 | 추가 Node 관리 요금 없음, 기반 구성 직접 운영 |
 
-Auto Mode도 GPU와 [고정 용량 NodePool](https://docs.aws.amazon.com/eks/latest/userguide/auto-static-capacity.html)을 지원합니다. V3에서는 [추가 관리 요금](https://aws.amazon.com/eks/pricing/)을 줄이고, **자동 교체 주기보다 GPU 사용량과 Kafka 복제 상태에 맞춘 유지보수 일정**을 우선했습니다.
+Auto Mode도 GPU와 [고정 용량 NodePool](https://docs.aws.amazon.com/eks/latest/userguide/auto-static-capacity.html)을 지원하고, [교체 시간대와 동시 중단 수](https://docs.aws.amazon.com/eks/latest/userguide/create-node-pool.html#disruption)를 조절할 수 있습니다. V3에서는 [추가 관리 요금](https://aws.amazon.com/eks/pricing/)을 줄이고, **자동 교체 주기보다 작업 상태를 확인해 유지보수를 시작하는 방식**을 우선했습니다.
+
+- **GPU:** 할당량 8 vCPU에서는 두 대가 실행 중일 때 세 번째를 먼저 준비할 수 없습니다. 한 대로 처리할 수 있는 시점에 교체를 시작해, 새 Worker의 모델 준비를 확인한 뒤 전환합니다.
+- **Kafka:** 새 Node가 `Ready`인 것과 Broker의 복제 회복은 다릅니다. 계획된 교체 절차에 Strimzi의 복제 상태 확인을 넣어 한 Broker씩 진행합니다.
 
 MNG에서도 보안 패치와 교체는 필요합니다. 추가 관리 요금을 지불하지 않는 대신 유지보수와 확장 도구 운영을 직접 감수합니다.
 
@@ -168,7 +178,9 @@ MNG에서도 보안 패치와 교체는 필요합니다. 추가 관리 요금을
 - **요청 서버 — HPA:** API/Frontend는 CPU와 요청 수, WebSocket은 활성 연결 수로 확장
 - **Worker — KEDA:** 역할별 SQS 대기량/Kafka Lag/사진 처리 ZSET 적체로 확장
 
-Worker는 사진 묶음마다 [Job을 생성](https://keda.sh/docs/latest/concepts/scaling-jobs/)하지 않고, 실행 중인 Pod가 프로세스와 GPU 모델을 재사용합니다. Kafka의 Broker ID와 디스크는 Strimzi의 `KafkaNodePool`로 별도 관리합니다.
+Worker는 사진 묶음마다 [Job을 생성](https://keda.sh/docs/latest/concepts/scaling-jobs/)하지 않고, 한 Pod에서 여러 작업을 이어서 처리합니다. 특히 GPU는 Batch마다 프로세스를 시작하고 모델을 적재하는 비용을 피합니다.
+
+Kafka는 고정된 Broker ID와 디스크를 유지해야 하므로, 애플리케이션 Deployment 대신 Strimzi의 `KafkaNodePool`로 관리합니다.
 
 ## 6. 노드와 가용 영역 배치
 
@@ -176,7 +188,7 @@ Worker는 사진 묶음마다 [Job을 생성](https://keda.sh/docs/latest/concep
 
 ### 6.1 Node Group 분리
 
-서비스마다 Node를 두지 않고, 자원 특성과 장애 영향을 기준으로 묶습니다.
+Namespace와 ResourceQuota로 권한/예약량을 나눠도, 같은 Node의 Pod는 CPU/Memory를 공유합니다. **사진 변환의 자원 압박을 요청 서버와 격리하기 위해 Node도 나누되**, 서비스별이 아니라 자원 특성이 비슷한 역할끼리 묶습니다.
 
 | Node Group | 실행 대상 | 분리 이유 |
 | --- | --- | --- |
@@ -192,9 +204,9 @@ Worker는 사진 묶음마다 [Job을 생성](https://keda.sh/docs/latest/concep
 
 **요청/CPU 작업은 두 AZ, Kafka는 세 AZ에 배치합니다.** GPU를 AZ별로 나눠 전체 Managed Node Group은 여섯 개입니다.
 
-- **요청 서버/CPU Worker:** 배포 단위별로 A/B에 Pod 한 개씩 배치합니다.
-- **Kafka:** Controller 3대로 정족수를 구성하고, 한 AZ 장애에도 과반수와 데이터 복제본을 유지하도록 A/B/C에 분산합니다.
-- **GPU:** A에 한 대, B에 0~1대를 둡니다. 평시 대기 Node 없이, 두 번째 Node만 다른 AZ에 배치합니다.
+- **요청 서버/CPU Worker:** 배포 단위별로 A/B에 Pod 한 개씩 둡니다. 한 AZ 장애 시 다른 AZ의 기존 Pod로 요청과 작업 소비를 이어가기 위한 최소 배치입니다.
+- **Kafka:** 정족수는 Controller 3대 중 2대로 구성합니다. Broker/Controller를 A/B/C에 한 대씩 두어, 정상 복제 중 한 AZ 장애가 나도 한 대만 잃고 정족수와 최소 ISR 2를 유지하도록 합니다.
+- **GPU:** A에 한 대, B에 0~1대를 둡니다. 두 번째 Node를 B에 고정하려고 AZ별 Group을 나눴습니다. 평시 대기 Node는 두지 않아 A 장애 시 B의 준비 시간만큼 지연을 허용합니다.
 
 ```mermaid
 flowchart LR
@@ -226,7 +238,7 @@ flowchart LR
 
 ### 6.3 Node 용량 산정
 
-**Pod requests와 배포 추가 용량을 기준으로 잡은 초기 예산**이며, V3 처리량을 검증한 사양은 아닙니다.
+**Pod requests와 배포 추가 용량을 기준으로 잡은 초기 예산**이며, V3 처리량을 검증한 사양은 아닙니다. 합계뿐 아니라 가장 큰 Pod가 Node 한 대에 들어가는지도 함께 봤습니다.
 
 | Node Group | 인스턴스 | 평시 배치 |
 | --- | --- | --- |
@@ -236,7 +248,7 @@ flowchart LR
 | `kafka` | `m6i.large` | A/B/C에 각 1대, 총 3대 |
 | `gpu-a` / `gpu-b` | `g4dn.xlarge` | 평시 1대, 최대 2대 |
 
-요청 서버 한 단위의 교체 여유를 포함하되, 여러 팀의 동시 배포까지 보장하지는 않습니다. [Pod별 예산과 Node 수 산정](./v3-design-calculation-notes.md#2-자원-예산과-node-수)
+`api`와 `worker`는 AZ당 CPU requests 합계가 Node 한 대의 애플리케이션 예산을 넘으므로 각각 두 대를 둡니다. 요청 서버 한 단위의 교체 여유는 포함하지만, 여러 팀의 동시 배포까지 보장하지는 않습니다. [Pod별 예산과 Node 수 산정](./v3-design-calculation-notes.md#2-자원-예산과-node-수)
 
 ### 6.4 AZ 장애 시 유지 범위와 용량 한계
 
@@ -249,6 +261,6 @@ flowchart LR
 | Kafka | 두 AZ 복제본으로 리더 전환/소비 | 전환 중 발행 재시도 |
 | 임베딩(AZ A 장애) | B의 Node와 모델 준비 후 재개 | GPU 준비 시간만큼 지연 |
 
-**전체 Pod 복제 수를 복구하려면 추가 Node가 필요합니다.** 장애 중 피크 처리량까지 보장하는 구성은 아닙니다.
+평시 전체 Pod를 한 AZ에 다시 배치할 예비 용량까지 중복 확보하지는 않았습니다. **생존한 Pod로 접수를 이어가되, 전체 복제 수 복구에는 Node 증설을 기다립니다.** 장애 중 피크 처리량까지 보장하는 구성은 아닙니다.
 
 조회/접수에는 MySQL 장애 전환도 필요합니다. App Redis 장애는 Token 갱신/알림에 영향을 주고, SQS/Kafka 전체 장애 시 Outbox 작업의 발행이 지연됩니다.
