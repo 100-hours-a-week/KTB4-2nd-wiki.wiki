@@ -54,7 +54,7 @@ V3는 **서비스를 소유하는 다섯 팀과 공통 기반을 운영하는 �
 | AI | AI | 처리 코드와 모델의 서로 다른 출시 주기 | HTTP/작업 조정/GPU 개별 교체 |
 | 플랫폼 | Platform | 공통 기반 점검과 Upgrade | Ingress, Node Group과 Kafka 관리 |
 
-서비스 팀은 담당 서비스의 배포와 기능 장애 대응을 맡습니다. 플랫폼 팀은 공용 네트워크와 실행 자원을 관리합니다. 여섯 팀이 한 Cluster를 공유하므로, 한 팀의 배포나 증설이 다른 팀의 자원을 모두 사용하지 않도록 **팀별 변경 권한과 CPU/Memory 할당량**을 나눕니다.
+여섯 팀이 한 Cluster를 공유하므로, 한 팀의 배포나 증설이 다른 팀의 자원을 모두 사용하지 않도록 **팀별 변경 권한과 CPU/Memory 할당량**을 나눕니다.
 
 ## 2. V3에서 달라지는 처리 구조
 
@@ -141,10 +141,7 @@ ZSET 길이와 WebSocket 연결 수의 수집기는 어느 방식에서도 직�
 
 ECS에 공통 템플릿과 별도 정책 검증을 추가할 수도 있지만, V3에서는 **Cluster 안에서 팀별 권한과 자원 예산을 제한하는 방식**을 택했습니다. Kubernetes의 RBAC과 ResourceQuota로 변경 범위와 CPU/Memory requests 합계를 제한합니다.
 
-서비스별 확장 정책과 Kafka의 Topic/계정도 Kubernetes 리소스로 선언해 같은 변경 절차로 관리합니다. 관리 방식은 통일되지만, 확장 도구와 Operator까지 플랫폼 팀의 운영 대상이 됩니다.
-
-- **운영 책임:** 플랫폼 팀이 Node/Addon 호환성, 확장 도구와 Operator의 장애 대응, Kafka의 저장소/교체/복구를 맡습니다.
-- **상시 비용:** Control Plane과 공통 제어 기능을 실행할 Node 비용을 부담합니다.
+서비스별 확장 정책과 Kafka의 Topic/계정도 Kubernetes 리소스로 선언해 같은 변경 절차로 관리합니다. 대신 Control Plane과 공통 제어 기능을 실행할 Node의 상시 비용을 부담합니다.
 
 ## 5. Kubernetes 클러스터 선택
 
@@ -155,7 +152,7 @@ ECS에 공통 템플릿과 별도 정책 검증을 추가할 수도 있지만, V
 | 기준 | kubeadm 직접 운영 | EKS |
 | --- | --- | --- |
 | AZ 장애 대응 | etcd 3대/3 AZ와 API Server 접속 경로 직접 구성 | [AWS가 세 AZ에 제어부 분산](https://docs.aws.amazon.com/eks/latest/userguide/eks-architecture.html) |
-| 제어부 유지/복구 | 인증서, etcd Backup/복원과 패치 직접 운영 | AWS가 제어부 유지/복구, 팀은 버전 선택 |
+| 제어부 유지/복구 | 인증서, etcd Backup/복원과 패치 직접 운영 | AWS가 제어부 유지/복구 |
 | 제어부 비용 | EC2 3대, EBS와 API Server 진입 경로 | [표준 지원 $0.10/시간](https://aws.amazon.com/eks/pricing/) |
 
 제어부 중단 시 기존 Pod가 요청을 받더라도 배포와 재배치는 멈춥니다. kubeadm도 [세 AZ의 etcd 정족수](https://kubernetes.io/docs/setup/production-environment/tools/kubeadm/ha-topology/)를 구성할 수 있지만, 접속 경로와 복원까지 직접 책임져야 합니다.
@@ -177,8 +174,6 @@ EKS 제어부는 표준 지원 기준 **월 약 $73**(730시간)이며, Node/EBS
 - **GPU:** 평시 한 대에 새 Node 한 대를 더해, 모델 적재와 처리 준비 후 전환합니다. 짧은 추가 과금보다 임베딩 처리 유지를 우선합니다.
 - **Kafka:** 같은 AZ의 Broker/EBS 관계를 유지하며 한 대씩 교체합니다. 각 Broker의 복제 상태를 확인한 뒤 다음 Node로 진행합니다.
 
-AMI 패치 적용, Addon 호환성 확인과 Cluster Autoscaler 운영은 플랫폼 팀이 맡습니다.
-
 <details>
 <summary>GPU 교체 시 8 vCPU 할당량을 지키는 방법</summary>
 
@@ -190,9 +185,12 @@ AMI 패치 적용, Addon 호환성 확인과 Cluster Autoscaler 운영은 플랫
 
 ### 5.3 애플리케이션 실행 방식
 
-**3.2절의 10개 배포 단위는 각각 `Deployment`로 실행합니다.** Worker는 실행 중인 Pod가 여러 작업을 이어서 처리하고, 적체에 따라 복제 수를 늘립니다.
+**3.2절의 10개 배포 단위는 각각 `Deployment`로 실행합니다.** 요청 서버와 Worker는 부하가 쌓이는 지점이 달라, 확장 방식도 나눕니다.
 
-사진 10장마다 `Job`을 만들면 피크 시간에만 약 55만~73만 번 생성/종료해야 합니다. [KEDA의 `ScaledJob`](https://keda.sh/docs/latest/concepts/scaling-jobs/)보다 Deployment 확장을 택해, 프로세스와 GPU에 적재한 모델을 재사용합니다.
+- **요청 서버 — HPA:** Frontend와 API는 CPU와 요청 수, WebSocket은 활성 연결 수에 따라 Pod 수를 조절합니다.
+- **Worker — KEDA:** 사진 변환, 결과 반영, AI 작업 조정과 임베딩 Worker는 작업 적체에 따라 Deployment의 Pod 수를 조절합니다.
+
+Worker는 실행 중인 Pod가 여러 작업을 이어서 처리합니다. 사진 10장마다 `Job`을 만들면 피크 시간에만 약 55만~73만 번 생성/종료해야 하므로, [KEDA의 `ScaledJob`](https://keda.sh/docs/latest/concepts/scaling-jobs/) 대신 Deployment 확장을 택해 프로세스와 GPU에 적재한 모델을 재사용합니다.
 
 Kafka의 Broker ID와 디스크는 애플리케이션 Deployment와 별도로 Strimzi의 `KafkaNodePool`로 관리합니다.
 
