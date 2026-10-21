@@ -150,7 +150,7 @@ ECS에 공통 템플릿과 별도 정책 검증을 추가할 수도 있지만, V
 
 ### 5.1 Control Plane은 EKS로 운영
 
-Control Plane 장애 중에는 기존 여행 API가 요청을 받더라도, 새 버전 배포나 장애 Pod의 재배치는 진행되지 못합니다. 사용자 요청을 처리하는 Pod뿐 아니라 **배포와 복구를 제어하는 쪽도 AZ 장애에 대비**해야 합니다.
+**Control Plane은 EKS로 운영합니다.** 여담에는 API Server나 etcd의 동작을 직접 변경할 요구가 없어, 제어부 복구보다 서비스 배포와 CPU/GPU, Kafka 운영에 집중하기로 했습니다.
 
 | 기준 | kubeadm 직접 운영 | EKS |
 | --- | --- | --- |
@@ -158,77 +158,69 @@ Control Plane 장애 중에는 기존 여행 API가 요청을 받더라도, 새 
 | 제어부 유지/복구 | 인증서, etcd Backup/복원과 패치 직접 운영 | AWS가 제어부 유지/복구, 팀은 버전 선택 |
 | 제어부 비용 | EC2 3대, EBS와 API Server 진입 경로 | [표준 지원 $0.10/시간](https://aws.amazon.com/eks/pricing/) |
 
-직접 운영한다면 [etcd 3대를 세 AZ에 한 대씩 배치](https://kubernetes.io/docs/setup/production-environment/tools/kubeadm/ha-topology/)해야 합니다. 두 AZ에 2:1로 놓으면 두 대가 있는 AZ를 잃었을 때 과반수인 두 대를 확보하지 못해 상태 변경을 확정할 수 없습니다. 세 AZ 배치에 더해 API Server 접속 경로와 etcd 복원 절차까지 팀이 관리해야 합니다.
+제어부 중단 시 기존 Pod가 요청을 받더라도 배포와 재배치는 멈춥니다. kubeadm도 [세 AZ의 etcd 정족수](https://kubernetes.io/docs/setup/production-environment/tools/kubeadm/ha-topology/)를 구성할 수 있지만, 접속 경로와 복원까지 직접 책임져야 합니다.
 
-여담에는 API Server나 etcd의 동작을 직접 변경할 요구가 없습니다. 직접 운영해 얻을 제어권보다 인증서, 패치와 etcd 복구를 맡아야 하는 부담이 크다고 보아 **EKS를 선택했습니다.** 플랫폼 팀의 운영 범위는 서비스 배포, CPU/GPU 실행 용량과 Kafka에 집중합니다.
-
-제어부의 표준 지원 요금은 월 730시간 기준 **약 $73**입니다. CPU/GPU Node와 EBS, Load Balancer 요금은 별도이며, [연장 지원 요금](https://aws.amazon.com/eks/pricing/)이 적용되기 전에 Kubernetes 버전을 올립니다.
+EKS 제어부는 표준 지원 기준 **월 약 $73**(730시간)이며, Node/EBS/Load Balancer는 별도입니다. 연장 지원 요금이 적용되기 전에 버전을 올립니다.
 
 ### 5.2 Node는 Managed Node Group으로 운영
 
-실행 기반은 요청 서버만을 기준으로 고르기 어렵습니다. 여담에는 최대 두 대로 제한한 GPU와 EBS를 사용하는 Kafka가 함께 있어, 지원 자원과 Node 교체 방식을 기준으로 비교했습니다.
+**AMI 적용 시점과 GPU/Kafka의 교체 절차를 팀이 관리하도록 Managed Node Group을 선택했습니다.** GPU는 최대 두 대, Kafka는 EBS를 사용하는 조건으로 비교했습니다.
 
 | 실행 방식 | 관리 범위 | 여담에서의 운영 조건 |
 | --- | --- | --- |
 | [EKS on Fargate](https://docs.aws.amazon.com/eks/latest/userguide/fargate.html) | AWS가 Pod 실행 기반 관리 | GPU/EBS/DaemonSet 미지원, EC2 병행 필요 |
-| [EKS Auto Mode](https://docs.aws.amazon.com/eks/latest/userguide/automode.html) | Node 확장/교체와 주요 드라이버 관리 | 자동 교체와 GPU 용량 상한 조율 |
+| [EKS Auto Mode](https://docs.aws.amazon.com/eks/latest/userguide/automode.html) | Node 확장/교체와 주요 드라이버 관리 | GPU/고정 용량 지원, Node 수명 최대 21일 |
 | [Managed Node Group](https://docs.aws.amazon.com/eks/latest/userguide/managed-node-groups.html) | EC2 그룹 생성과 Update 시 교체 자동화 | AMI/Addon과 Autoscaler는 팀이 운영 |
 
-Fargate만으로는 GPU와 Kafka를 실행할 수 없어 EC2를 병행해야 합니다.
+요청 Pod만 Fargate에 두는 혼합 구성도 가능합니다. Auto Mode도 [고정 용량 NodePool](https://docs.aws.amazon.com/eks/latest/userguide/auto-static-capacity.html)을 지원하지만, AMI 변경과 만료에 따른 자동 교체 및 별도 관리 요금이 있습니다. V3에서는 **Node 유지보수 시점을 직접 정하는 방식**을 택했습니다.
 
-Auto Mode는 GPU와 [고정 용량 NodePool](https://docs.aws.amazon.com/eks/latest/userguide/auto-static-capacity.html)을 지원하지만, 고정 용량에서도 AMI 변경과 만료에 따른 교체가 발생합니다. 최대 21일의 Node 수명, 교체 중 추가 용량과 EC2 외 [관리 요금](https://aws.amazon.com/eks/pricing/)까지 고려해야 합니다.
+- **GPU:** 평시 한 대에 새 Node 한 대를 더해, 모델 적재와 처리 준비 후 전환합니다. 짧은 추가 과금보다 임베딩 처리 유지를 우선합니다.
+- **Kafka:** 같은 AZ의 Broker/EBS 관계를 유지하며 한 대씩 교체합니다. 각 Broker의 복제 상태를 확인한 뒤 다음 Node로 진행합니다.
 
-GPU 상한을 지키면서 Kafka 복제 상태에 맞춰 교체를 진행하려면, 플랫폼 팀이 유지보수 시점과 방식을 조정하는 편이 낫다고 보았습니다. **Managed Node Group**을 사용하고 두 역할의 교체 방식을 다르게 잡았습니다.
+AMI 패치 적용, Addon 호환성 확인과 Cluster Autoscaler 운영은 플랫폼 팀이 맡습니다.
 
-- **GPU:** 평시 한 대에서 계획된 AMI 교체를 시작하고, 새 AMI의 Node 한 대를 먼저 준비합니다. GPU 계열 할당량 8 vCPU 안에서 `g4dn.xlarge` 두 대를 함께 실행하며, 새 Worker의 모델 적재와 처리 준비를 확인한 뒤 기존 Worker를 종료합니다. 짧은 추가 과금보다 임베딩 처리 유지를 우선했습니다.
-- **Kafka:** Broker와 EBS의 배치 관계를 유지하면서 한 Broker씩 교체합니다. 복제 상태를 확인한 뒤 다음 교체를 진행하도록 Node Upgrade와 Strimzi의 순차 재시작을 맞춥니다.
+<details>
+<summary>GPU 교체 시 8 vCPU 할당량을 지키는 방법</summary>
 
-GPU는 교체용 Managed Node Group을 한 대 규모로 추가해 전환하고, 기존 Group은 작업 종료 후 축소/제거합니다. 교체 중에는 GPU 자동 확장을 고정하고, 이미 두 대가 처리 중이면 평시 한 대로 돌아온 뒤 계획된 교체를 시작합니다. [MNG 기본 Update](https://docs.aws.amazon.com/eks/latest/userguide/managed-node-update-behavior.html)는 단일 AZ에서도 추가 Node 두 대까지 생성할 수 있으므로, 8 vCPU 안의 한 대씩 전환과 구분합니다.
+- 교체용 Group에 `g4dn.xlarge` 한 대만 추가하고, 기존 Worker의 작업 종료 후 기존 Group을 축소/제거합니다.
+- 교체 중 GPU 자동 확장을 고정합니다. 이미 두 대가 처리 중이면 계획된 교체를 미룹니다.
+- 단일 AZ에서도 추가 Node 두 대를 만들 수 있는 [MNG 기본 Update](https://docs.aws.amazon.com/eks/latest/userguide/managed-node-update-behavior.html)는 그대로 사용하지 않습니다.
 
-대신 패치된 AMI를 적용할 시점과 Addon 호환성은 플랫폼 팀이 관리합니다. Pod를 배치할 자원이 부족할 때 Node를 늘리는 Cluster Autoscaler도 직접 운영합니다.
+</details>
 
 ### 5.3 애플리케이션 실행 방식
 
-**3.2절의 10개 배포 단위는 각각 `Deployment`로 실행합니다.** Worker도 작업마다 새 Pod를 만드는 대신, 실행 중인 Pod가 여러 작업을 이어서 처리하도록 했습니다.
+**3.2절의 10개 배포 단위는 각각 `Deployment`로 실행합니다.** Worker는 실행 중인 Pod가 여러 작업을 이어서 처리하고, 적체에 따라 복제 수를 늘립니다.
 
-피크 한 시간 여행 약 36,700건에 사진 10장 단위를 적용하면 사진 작업만 약 55만~73만 건입니다. 묶음마다 `Job`을 만들면 그만큼 Pod 생성과 종료가 반복됩니다.
+사진 10장마다 `Job`을 만들면 피크 시간에만 약 55만~73만 번 생성/종료해야 합니다. [KEDA의 `ScaledJob`](https://keda.sh/docs/latest/concepts/scaling-jobs/)보다 Deployment 확장을 택해, 프로세스와 GPU에 적재한 모델을 재사용합니다.
 
-- **모델과 프로세스 재사용:** GPU는 한 번 적재한 모델로 여러 Batch를 처리합니다. 작업마다 프로세스를 초기화하고 모델을 다시 적재하는 비용을 피합니다.
-- **적체에 따른 증설:** [KEDA의 `ScaledJob`](https://keda.sh/docs/latest/concepts/scaling-jobs/) 대신, Worker Deployment의 복제 수를 조절합니다.
-
-Kafka Broker는 이 10개 Deployment에 포함하지 않습니다. 고정된 Broker ID와 디스크는 Strimzi의 `KafkaNodePool`로 관리합니다.
+Kafka의 Broker ID와 디스크는 애플리케이션 Deployment와 별도로 Strimzi의 `KafkaNodePool`로 관리합니다.
 
 ## 6. 노드와 가용 영역 배치
 
-Deployment를 나눠도 같은 Node에 배치하면 사진 변환과 사용자 API가 CPU/Memory를 나눠 씁니다. 작업이 밀릴 때 요청 처리 용량까지 줄어들지 않도록 **Node도 역할별로 분리**하고, AZ별로 필요한 평시 용량을 계산했습니다.
+사진 변환과 AI 작업의 적체가 조회/업로드 용량을 잠식하지 않도록, **Node를 역할별로 나누고 AZ별 평시 용량을 확보합니다.**
 
 ### 6.1 Node Group 분리
 
-10개 배포 단위는 유지하되 Node는 **요청 처리, CPU 작업, GPU, 공통 제어 기능과 Kafka**의 다섯 역할로 묶습니다.
+서비스마다 Node를 따로 두지는 않고, 자원 특성과 장애 영향을 기준으로 다섯 역할로 묶습니다.
 
-| Node Group | 실행 대상 |
-| --- | --- |
-| `system` | DNS/Controller/Operator |
-| `api` | Frontend/API/WebSocket |
-| `worker` | 사진 변환/결과 반영/AI 작업 조정 |
-| `gpu-a` / `gpu-b` | 임베딩 GPU Worker |
-| `kafka` | Broker/KRaft Controller |
+| Node Group | 실행 대상 | 분리 이유 |
+| --- | --- | --- |
+| `system` | DNS/Controller/Operator | 작업 적체 중에도 제어 기능 유지 |
+| `api` | Frontend/API/WebSocket | 조회와 업로드 접수 용량 확보 |
+| `worker` | 사진 변환/결과 반영/AI 작업 조정 | CPU 작업과 요청 처리의 자원 경쟁 방지 |
+| `gpu-a` / `gpu-b` | 임베딩 GPU Worker | GPU 전용 자원 사용 |
+| `kafka` | Broker/KRaft Controller | Broker 자원과 디스크 I/O 격리 |
 
-**`api`와 `worker`를 분리하면 요청 처리 용량은 지킬 수 있지만, 자원 활용에는 제약이 생깁니다.** 요청용 Node에 여유가 있어도 Worker를 늘리려면 Worker용 용량을 확보해야 합니다. 여담에서는 이 여유를 공유하는 것보다 업로드와 조회에 쓸 용량을 확보하는 쪽을 택했습니다.
-
-`system`에는 CoreDNS, Load Balancer/EBS CSI Controller, KEDA/Strimzi/External Secrets Operator와 Cluster Autoscaler를 둡니다. 작업이 몰려 증설이 필요한 순간에 확장 도구까지 자원 부족을 겪지 않도록 작업용 Node와 분리했습니다.
-
-Kafka도 전용 Node에 두어 Broker의 CPU/Memory와 디스크 I/O가 사진 변환이나 API 부하와 겹치지 않게 합니다.
+요청용 Node가 비어 있어도 Worker 증설에는 별도 용량이 필요합니다. **유휴 자원 공유보다 요청 처리 용량의 격리를 우선했습니다.**
 
 ### 6.2 역할별 AZ 배치
 
-요청과 작업 처리는 두 AZ에 분산하고, Kafka는 세 AZ에 배치합니다. GPU는 AZ별 Group 두 개로 나누므로 **다섯 역할을 여섯 Managed Node Group**으로 운영합니다.
+**요청/CPU 작업은 두 AZ, Kafka는 세 AZ에 배치합니다.** GPU를 AZ별 두 Group으로 나눠 전체 Managed Node Group은 여섯 개입니다.
 
-- **요청 서버와 CPU Worker:** 배포 단위마다 AZ A/B에 Pod 한 개씩 둡니다. 한 AZ가 중단돼도 다른 AZ에서 요청과 작업을 받을 수 있도록 합니다.
-- **Kafka:** Broker와 Controller를 겸하는 세 대를 A/B/C에 한 대씩 둡니다. 한 AZ의 장애로 두 대를 동시에 잃지 않아 Controller 정족수와 최소 ISR 2를 유지할 수 있습니다.
-- **GPU:** `gpu-a`는 A에 한 대, `gpu-b`는 B에 0~1대를 둡니다. 두 번째 Node가 다른 AZ에 생성되도록 배치 범위를 Group별로 고정합니다.
-
-GPU는 평시 한 대의 비용만 부담하는 대신, AZ A 장애 때 `gpu-b`의 Node 생성과 모델 적재가 끝날 때까지 임베딩 지연을 허용합니다.
+- **요청 서버/CPU Worker:** 배포 단위별로 A/B에 Pod 한 개씩 두어 한 AZ 장애 후에도 처리를 이어갑니다.
+- **Kafka:** Broker/Controller 세 대를 A/B/C에 한 대씩 둡니다. 한 AZ 장애 후에도 Controller 정족수와 최소 ISR 2를 확보하기 위한 배치입니다.
+- **GPU:** A에 한 대, B에 0~1대를 둡니다. 두 번째 Node를 다른 AZ에 두되, 평시 대기 Node 비용은 쓰지 않습니다.
 
 ```mermaid
 flowchart LR
@@ -260,9 +252,25 @@ flowchart LR
 
 ### 6.3 Node 용량 산정
 
-10개 배포 단위에 Node를 하나씩 대응시키지 않고, **Pod의 requests 합계가 들어갈 용량**으로 계산했습니다. 아래 수치는 실측 처리량을 보장하는 사양이 아닌 초기 배치 예산입니다.
+**Pod의 requests를 기준으로 계산한 초기 배치 예산**이며, V3 처리량을 검증한 사양은 아닙니다.
 
-#### 6.3.1 평시 Pod 수와 자원 요청량
+| Node Group | 인스턴스 | 평시 배치 |
+| --- | --- | --- |
+| `system` | `m6i.large` | A/B에 각 1대, 총 2대 |
+| `api` | `m6i.large` | A/B에 각 2대, 총 4대 |
+| `worker` | `m6i.large` | A/B에 각 2대, 총 4대 |
+| `kafka` | `m6i.large` | A/B/C에 각 1대, 총 3대 |
+| `gpu-a` / `gpu-b` | `g4dn.xlarge` | 평시 1대, 최대 2대 |
+
+`m6i.large` 한 대의 애플리케이션 예산을 **1.8 vCPU/6Gi**로 잡았습니다. AZ당 `api`는 2.5 vCPU/5Gi, `worker`는 2 vCPU/4Gi를 요청하므로, 두 Group 모두 CPU 기준으로 두 대가 필요합니다.
+
+- **배포 여유:** `api`의 AZ당 용량은 3.6 vCPU/12Gi입니다. 한 서비스 교체에 필요한 추가 Pod(최대 0.5 vCPU/1Gi)를 수용하되, 여러 팀의 동시 배포까지 보장하지는 않습니다.
+- **공통 기능/Kafka:** `system`은 Controller/Operator requests 합계와 대조할 예산입니다. Kafka는 Broker당 1 vCPU/4Gi로, 사진 원본이 아닌 작업 참조/결과를 전달하는 조건입니다.
+
+<details>
+<summary>Pod별 자원 예산과 Node 수 산정</summary>
+
+**평시 Pod 수와 requests**
 
 | 배포 대상 | 평시 Pod 수 | Pod당 CPU request | Pod당 Memory request |
 | --- | ---: | ---: | ---: |
@@ -272,50 +280,32 @@ flowchart LR
 | Backend 결과 반영, AI 작업 조정 Worker | 각 2개 | 500m | 1Gi |
 | 임베딩 GPU Worker | 1개, 최대 2개 | 2 vCPU | 8Gi |
 
-요청 서버는 총 12개, CPU Worker는 총 6개 Pod입니다. GPU는 평시 한 대에서 시작하며, 추가 Node와 함께 두 번째 Pod를 실행합니다.
+합계는 요청 Pod 12개, CPU Worker 6개와 GPU Pod 1개입니다. GPU Pod는 GPU 한 개도 요청합니다.
 
-GPU 한 Pod에는 CPU/Memory [requests](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/) 외에 GPU 한 개도 요청합니다. 위 예산은 실제 JVM Heap, 모델/런타임 메모리와 부하 시험 결과에 맞춰 조정합니다.
+- **Memory limit:** request의 1.5배. JVM Heap과 모델/런타임 메모리를 포함합니다.
+- **요청 서버 CPU:** 일괄 limit 없이 짧은 Burst를 허용하되, Memory 압박과 컨테이너 OOM을 관측합니다.
 
-Memory limit은 request의 1.5배로 시작하고, JVM Heap과 모델/런타임 메모리를 그 안에 포함합니다. 요청 서버에는 일괄 CPU limit을 걸지 않아 짧은 Burst를 허용하되, `Burstable` QoS에서 발생할 수 있는 Node Memory 압박과 컨테이너 OOM은 별도로 관측합니다.
-
-#### 6.3.2 요청 서버와 CPU Worker의 Node 수
-
-계산에는 `m6i.large` 한 대당 애플리케이션에 배정할 용량을 **1.8 vCPU/6Gi**로 가정합니다. 실제 배포에서는 [Node Allocatable](https://kubernetes.io/docs/tasks/administer-cluster/reserve-compute-resources/)에서 DaemonSet의 requests를 뺀 용량, Pod IP 상한과 대조합니다.
-
-| Node Group | 한 AZ의 평시 requests 합계 | 한 AZ의 초기 Node 수 |
-| --- | --- | --- |
-| `api` | 2.5 vCPU / 5Gi | `m6i.large` 2대 |
-| `worker` | 2 vCPU / 4Gi | `m6i.large` 2대 |
+**Node 수 산정**
 
 ```text
-AZ별 기본 Node 수
-  = ceil(max(Σ CPU requests ÷ 1.8 vCPU,
-             Σ Memory requests ÷ 6Gi))
+AZ별 Node 수 = ceil(max(합산 CPU requests ÷ 1.8 vCPU, 합산 Memory requests ÷ 6Gi))
 ```
 
-두 Group 모두 CPU 기준으로 한 AZ에 두 대가 필요하며, 각각 **3.6 vCPU/12Gi**의 애플리케이션 용량을 확보합니다. `api`/`worker`에서 가장 큰 사진 변환 Worker의 1 vCPU/2Gi도 Node 한 대의 예산 안에 들어갑니다.
+실제 배치에서는 [Node Allocatable](https://kubernetes.io/docs/tasks/administer-cluster/reserve-compute-resources/)에서 DaemonSet requests를 뺀 용량과 Pod IP 상한을 확인합니다. 가장 큰 CPU Worker(1 vCPU/2Gi)도 Node 한 대에 들어가야 합니다.
 
-요청 서버를 한 배포 단위씩 교체할 때 추가 Pod에 필요한 자원은 최대 0.5 vCPU/1Gi입니다. 한 AZ의 `api` 요구량에 더해도 3 vCPU/6Gi이므로 두 Node 안에서 교체할 여유가 있습니다. 다만 여러 팀이 동시에 배포하면 이 여유를 넘겨 추가 Pod가 `Pending`일 수 있습니다.
-
-#### 6.3.3 공통 제어 기능과 Kafka의 초기 용량
-
-`system`은 `m6i.large` 한 대/AZ, 총 두 대를 초기 예산으로 잡았습니다. 배포할 Controller와 Operator의 requests를 합산해 이 용량과 대조합니다.
-
-`kafka`는 `m6i.large` 한 대/AZ, 총 세 대에 Broker Pod당 `requests: 1 vCPU/4Gi`를 둡니다. 사진 원본 대신 작업 참조와 결과를 전달하는 조건으로 잡은 초기 사양이며, 피크 메시지 처리량을 검증한 값은 아닙니다.
+</details>
 
 ### 6.4 AZ 장애 시 유지 범위와 용량 한계
 
-한 AZ 장애 시 목표는 **여행 조회와 새 업로드/작업 접수를 재시도 후 이어가는 것**입니다. 사진 변환과 AI 완료는 지연을 허용합니다.
+**한 AZ 장애 시 여행 조회와 새 업로드/작업 접수를 재시도 후 이어가는 것이 목표입니다.**
 
 | 경로 | 정상 AZ에서 이어갈 동작 | 허용할 영향 |
 | --- | --- | --- |
-| 사용자 요청 | 기존 Frontend/API/WebSocket Pod로 처리 | 일부 요청 재시도, Socket 재연결 |
+| 사용자 요청 | 정상 AZ의 Frontend/API/WebSocket Pod로 처리 | 일부 요청 재시도, Socket 재연결 |
 | CPU Worker | 다른 AZ에서 작업 소비 | 처리 중 작업의 재전달과 완료 지연 |
 | Kafka | 두 AZ의 복제본으로 리더 전환/소비 | 전환 중 발행 재시도 |
 | 임베딩(AZ A 장애) | `gpu-b`의 Node와 모델 준비 후 재개 | GPU 준비 시간만큼 지연 |
 
-AZ A/B 중 하나가 중단되면 정상 AZ의 요청 Pod 6개로 요청을 받습니다. 해당 AZ의 `api` Node 두 대는 초기 예산 기준 3.6 vCPU인 반면, 평시 요청 Pod 12개를 모두 복구하려면 5 vCPU가 필요합니다.
+**용량 한계:** 정상 AZ의 요청 Pod 6개로 처리를 이어갑니다. 해당 `api` Node 용량은 3.6 vCPU지만 전체 12개 Pod 복구에는 5 vCPU가 필요하므로, 추가 Node 없이는 평시 복제 수나 피크 처리량을 보장하지 않습니다.
 
-**접수는 이어가되 전체 복제 수를 복구하려면 Node를 더 확보해야 합니다.** 이 구성이 장애 중 피크 처리량까지 보장하는 것은 아닙니다.
-
-조회와 접수에는 MySQL 장애 전환도 필요합니다. App Redis 장애는 Token 갱신과 변경 알림에 영향을 주고, SQS/Kafka 전체 장애 때는 MySQL Outbox에 접수한 작업의 발행이 지연됩니다.
+**공통 의존성:** 조회/접수에는 MySQL 장애 전환도 필요합니다. App Redis 장애 시 Token 갱신/알림이 영향을 받고, SQS/Kafka 전체 장애 시 Outbox에 접수한 작업의 발행이 지연됩니다.
