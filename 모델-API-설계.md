@@ -343,7 +343,7 @@ v1 요청 본문에 `type`, `trip_id`, `execution_id` 추가
 | trip_id | `number` | |
 | execution_id | `string` | 실행마다 새로 발급 |
 | trip_name | `string` | 요약 문장에 사용 |
-| period | `object` | `start_date`, `end_date`, `day_label`의 N째 날 계산에 사용 |
+| period | `object` | `start_date`, `end_date`, `day_label`의 N일차 계산에 사용 |
 | mood | `string` | `PLAIN`, `EMOTIONAL`, `HUMOROUS`, `CALM`, `LITERARY` |
 | places | `object[]` | 선택한 폴더 1에서 10개 |
 | places[].trip_place_id | `number` | |
@@ -404,7 +404,7 @@ Kafka `story-create.result`, `type: story_result`. 필드는 정리 결과와 �
 | blocks[].order_number | `number` | 1부터 |
 | blocks[].trip_place_id | `number` | 사진이 속한 폴더 |
 | blocks[].trip_attachment_id | `number` | |
-| blocks[].day_label | `string` | 최대 40자, `N째 날, 장소명` |
+| blocks[].day_label | `string` | 최대 40자, `N일차, 장소명`. 일차는 서울 시간 날짜로 시작일부터 센다. 시작일 앞의 사진은 `YYYY-MM-DD, 장소명` |
 | blocks[].detail_summary | `string` | 최대 40자, 사진 캡션 |
 | blocks[].memo | `string` | 최대 125자, 사진 서술 문장 |
 | verification | `object` | `passed`, `retry_count`. 로그용, BE 저장 불필요 |
@@ -416,13 +416,13 @@ Kafka `story-create.result`, `type: story_result`. 필드는 정리 결과와 �
     "story_summary": "바람과 노을로 채운 제주 사흘",
     "blocks": [
       { "order_number": 1, "trip_place_id": 5001, "trip_attachment_id": 102,
-        "day_label": "첫째 날, 성산일출봉", "detail_summary": "능선 위에서 본 일출",
+        "day_label": "1일차, 성산일출봉", "detail_summary": "능선 위에서 본 일출",
         "memo": "새벽 어스름을 헤치고 오른 능선 위에서 하루가 시작됐다." },
       { "order_number": 2, "trip_place_id": 5002, "trip_attachment_id": 131,
-        "day_label": "첫째 날, 협재해수욕장", "detail_summary": "에메랄드빛 바다와 백사장",
+        "day_label": "1일차, 협재해수욕장", "detail_summary": "에메랄드빛 바다와 백사장",
         "memo": "오후에는 협재로 옮겨 발만 담그고 한참을 앉아 있었다." },
       { "order_number": 3, "trip_place_id": 5002, "trip_attachment_id": 158,
-        "day_label": "둘째 날, 협재해수욕장", "detail_summary": "노을 진 바다",
+        "day_label": "2일차, 협재해수욕장", "detail_summary": "노을 진 바다",
         "memo": "다음 날 같은 자리에 다시 왔다. 이번엔 노을을 보려고." }
     ],
     "verification": { "passed": true, "retry_count": 0 }
