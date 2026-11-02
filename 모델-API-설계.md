@@ -38,7 +38,7 @@ BE는 업로드 묶음(10장)의 사본 생성이 끝날 때마다 `photos_ready
 | DELETE | `/trips/{trip_id}/story` | 스토리 취소 | |
 | POST | `/query/parse` | 질문의 의도 분류와 검색 조건 추출 | 동기 |
 | POST | `/query/search` | 후보 안 사진 검색과 질문 답변 | 동기 |
-| POST | `/trips/{trip_id}/story/rewrite` | 분위기 변경 미리보기 | v1 명세와 같음, 동기 |
+| POST | `/trips/{trip_id}/story/rewrite` | 분위기 변경 미리보기 | 동기, 아래 "분위기 변경 미리보기" 절 |
 | POST | `/trips/{trip_id}/attachments/similar` | 유사 사진 후보 | v1 명세와 같음, 동기 |
 | GET | `/health` | 헬스체크 | ECS 헬스체크용 |
 
@@ -67,14 +67,15 @@ BE는 업로드 묶음(10장)의 사본 생성이 끝날 때마다 `photos_ready
 | `TASK_NOT_FOUND` | HTTP 404 | 작업 기록 없음. 발행 직후 짧은 구간이면 재조회 |
 | `TASK_NOT_CANCELABLE` | HTTP 409 | 이미 완료, 실패, 취소된 작업 |
 | `MODEL_NOT_READY` | HTTP 503 | 임베딩 모델 사용 불가, 검색에서 발생 |
-| `VLM_UNAVAILABLE` | 작업 FAILED 또는 `answer_error` | vLLM 연결 실패(코드 이름 미정) |
+| `DUPLICATE_TASK` | HTTP 409 | 분위기 변경 미리보기에서 같은 여행의 요청이 처리 중 |
+| `VLM_UNAVAILABLE` | 작업 FAILED 또는 `answer_error`, 분위기 변경은 HTTP 503 | vLLM 연결 실패(코드 이름 미정). 분위기 변경은 생성 호출 한도 초과, 사진을 가져오지 못함, 생성 결과 잘림도 포함 |
 | `DOWNLOAD_FAILED` | 작업 FAILED | 사본 다운로드 3회 재시도 실패. `detail`에 키 목록 |
 | `DECODE_FAILED` | 작업 FAILED | 이미지 디코딩 실패. `detail`에 `trip_attachment_id` 목록 |
 | `WORKER_DEAD` | 작업 FAILED | 실행 주체의 heartbeat 120초 중단 |
-| `TIMEOUT` | 작업 FAILED | 처리 시간 상한 초과, 정리와 스토리 모두 5분 |
+| `TIMEOUT` | 작업 FAILED 또는 분위기 변경 HTTP 504 | 처리 시간 상한 초과, 정리와 스토리 모두 5분, 분위기 변경 70초 |
 | `INTERNAL_ERROR` | HTTP 500 또는 작업 FAILED | 그 외 |
 
-작업 FAILED의 오류는 결과 토픽 `FAILED` 메시지의 `error`로 전달. v1의 `DUPLICATE_TASK`(409)와 `RATE_LIMITED`(429)는 접수가 큐로 바뀌어 사용하지 않음
+작업 FAILED의 오류는 결과 토픽 `FAILED` 메시지의 `error`로 전달. v1의 `DUPLICATE_TASK`(409)와 `RATE_LIMITED`(429)는 접수가 큐로 바뀌어 사용하지 않음. 동기 HTTP인 분위기 변경 미리보기만 같은 여행의 요청이 처리 중일 때 `DUPLICATE_TASK`(409)를 사용
 
 ### 요청 메시지 처리 실패, 제안
 
@@ -344,7 +345,7 @@ v1 요청 본문에 `type`, `trip_id`, `execution_id` 추가
 | execution_id | `string` | 실행마다 새로 발급 |
 | trip_name | `string` | 요약 문장에 사용 |
 | period | `object` | `start_date`, `end_date`, `day_label`의 N일차 계산에 사용 |
-| mood | `string` | `PLAIN`, `EMOTIONAL`, `HUMOROUS`, `CALM`, `LITERARY` |
+| mood | `string` | `PLAIN`, `HUMOROUS`, `LITERARY`. 아래 분위기 값 표 |
 | places | `object[]` | 선택한 폴더 1에서 10개 |
 | places[].trip_place_id | `number` | |
 | places[].place_name | `string` | 백엔드 역지오코딩 결과 |
@@ -361,7 +362,7 @@ v1 요청 본문에 `type`, `trip_id`, `execution_id` 추가
   "execution_id": "c5d6e7f8",
   "trip_name": "제주도 가을",
   "period": { "start_date": "2026-10-12", "end_date": "2026-10-14" },
-  "mood": "EMOTIONAL",
+  "mood": "LITERARY",
   "places": [
     { "trip_place_id": 5001, "place_name": "성산일출봉",
       "attachments": [
@@ -382,6 +383,17 @@ v1 요청 본문에 `type`, `trip_id`, `execution_id` 추가
 ```
 
 스토리는 정리와 반대로 보정된 시각을 사용. `trip_attachments.taken_at`은 오프셋 없는 값이라 BE가 `+09:00`을 붙여 전송
+
+**분위기 값**
+
+| 값 | 화면 이름 | 화면 설명 | 말투 |
+| --- | --- | --- | --- |
+| `PLAIN` | 담백하게 | 군더더기 없이 사실 위주로 | `-었다` |
+| `HUMOROUS` | 친근하게 | 친구에게 말하듯 편하고 다정하게 | 해요체, `ㅋㅋ`, `ㅎㅎ`, 이모지가 들어갈 수 있음 |
+| `LITERARY` | 서정적으로 | 한 편의 문학처럼 여운 있게 | `-었다` |
+
+- `EMOTIONAL`, `CALM`은 삭제. BE·FE가 값을 바꾸는 기간에도 AI는 기존 다섯 값을 모두 받고, 전환이 끝나면 세 값만 받음
+- 친근하게의 스토리 결과와 분위기 변경 결과에는 이모지가 들어갈 수 있음. BE는 스토리 칸을 `utf8mb4`로 저장하고 조회함
 
 ### 스토리 상태와 진행률 조회, BE → AI
 
@@ -430,6 +442,82 @@ Kafka `story-create.result`, `type: story_result`. 필드는 정리 결과와 �
   "error": null
 }
 ```
+
+### 분위기 변경 미리보기, BE → AI
+
+`POST /trips/{trip_id}/story/rewrite`, 동기
+
+스토리 편집 화면에서 분위기를 바꿀 때 호출. 사진, 블록 순서, `day_label`은 그대로 두고 요약, 사진 캡션, 사진 서술 문장을 새 분위기로 다시 씀. AI는 저장하지 않음. 사용자가 편집을 완료하면 BE가 `PUT /stories/{storyId}`로 `tone`과 새 문구를 다른 편집 내용과 함께 저장하고, 취소하면 아무것도 바꾸지 않음
+
+**Request**
+
+| 필드 | 타입 | 설명 |
+| --- | --- | --- |
+| trip_name | `string` | |
+| period | `object` | `start_date`, `end_date`, `day_label`의 N일차 계산에 사용 |
+| mood | `string` | 바꿀 분위기, 스토리 생성의 `mood`와 같은 값 |
+| blocks | `object[]` | 편집 화면에 보이는 블록 1에서 10개, `order_number` 순. 편집 중 바꾸거나 추가한 사진을 포함하고 삭제한 사진은 제외. 10개를 넘으면 422 `INVALID_REQUEST` |
+| blocks[].order_number | `number` | 1부터 |
+| blocks[].trip_attachment_id | `number` | |
+| blocks[].place_name | `string` | 사진이 속한 폴더 이름 |
+| blocks[].taken_at | `string` | 보정된 시각, `+09:00` 오프셋 포함 |
+| blocks[].analyze_storage_key | `string` | AI가 사진을 다시 보고 씀 |
+| blocks[].day_label | `string` \| `null` | 지금 날짜 라벨, 새로 추가한 사진은 `null` |
+| blocks[].detail_summary | `string` \| `null` | 지금 사진 캡션, 새로 추가한 사진은 `null` |
+| blocks[].memo | `string` \| `null` | 지금 사진 서술 문장, 비어 있으면 `null` |
+
+```json
+{
+  "trip_name": "제주도 가을",
+  "period": { "start_date": "2026-10-12", "end_date": "2026-10-14" },
+  "mood": "HUMOROUS",
+  "blocks": [
+    { "order_number": 1, "trip_attachment_id": 102, "place_name": "성산일출봉",
+      "taken_at": "2026-10-12T06:31:00+09:00", "analyze_storage_key": "trips/77/analyze/a2.jpg",
+      "day_label": "1일차, 성산일출봉", "detail_summary": "능선 위에서 본 일출",
+      "memo": "새벽 어스름을 헤치고 오른 능선 위에서 하루가 시작됐다." },
+    { "order_number": 2, "trip_attachment_id": 135, "place_name": "협재해수욕장",
+      "taken_at": "2026-10-12T15:20:00+09:00", "analyze_storage_key": "trips/77/analyze/b5.jpg",
+      "day_label": null, "detail_summary": null, "memo": null }
+  ]
+}
+```
+
+**Response 200**
+
+| 필드 | 타입 | 설명 |
+| --- | --- | --- |
+| story_summary | `string` | 최대 20자, 스토리 수정의 요약 상한과 같음 |
+| blocks | `object[]` | 요청과 같은 수, 같은 순서, 같은 `trip_attachment_id` |
+| blocks[].order_number | `number` | 요청 값 |
+| blocks[].trip_attachment_id | `number` | 요청 값 |
+| blocks[].day_label | `string` | 최대 40자. 요청 값 그대로, 요청이 `null`이면 스토리 결과와 같은 규칙(`N일차, 장소명`)으로 계산 |
+| blocks[].detail_summary | `string` | 최대 40자, 새 분위기로 다시 쓴 사진 캡션 |
+| blocks[].memo | `string` \| `null` | 최대 125자, 새 분위기로 다시 쓴 사진 서술 문장. 요청이 `null`인 블록은 `null` |
+
+```json
+{
+  "story_summary": "일출 보고 바다까지 간 첫날",
+  "blocks": [
+    { "order_number": 1, "trip_attachment_id": 102, "day_label": "1일차, 성산일출봉",
+      "detail_summary": "능선 위로 떠오른 첫 해",
+      "memo": "새벽에 능선까지 올라가서 해 뜨는 걸 봤어요. 바람이 꽤 찼지만 하늘이 금방 밝아졌어요 🌅" },
+    { "order_number": 2, "trip_attachment_id": 135, "day_label": "1일차, 협재해수욕장",
+      "detail_summary": "물빛이 맑은 협재 바다", "memo": null }
+  ]
+}
+```
+
+**처리 규칙**
+
+- 처리 시간은 사진 10장 기준 약 40초, 출력이 길거나 요청이 몰리면 60초 가까이. AI 처리 상한은 70초이고 넘으면 504 `TIMEOUT`
+- BE는 이 호출의 읽기 시간 상한을 90초 이상으로 둠. FE와 BE 사이, BE와 AI 사이의 프록시와 로드밸런서 유휴 상한도 90초 이상(클라우드 설정)
+- 같은 여행의 요청이 처리 중이면 409 `DUPLICATE_TASK`. FE는 응답을 받을 때까지 편집 화면을 잠그고, BE와 FE는 응답 전에 같은 여행으로 다시 호출하지 않음. BE가 연결을 끊어도 AI 처리는 끝날 때까지 이어짐
+- 생성 서버가 꺼져 있거나 호출 한도를 넘으면 503 `VLM_UNAVAILABLE`, 잠시 뒤 다시 시도. 스토리 생성과 같은 AI 준비 확인(BE `/ai/runpod/status`)을 거친 뒤 호출
+- 블록 수, 순서, `trip_attachment_id`가 요청과 다른 응답은 오류로 처리. 응답을 받았을 때 편집 화면의 블록이 요청과 달라졌으면 결과를 버림. 실패하면 편집 화면의 문구를 그대로 둠
+- AI는 받은 블록의 요약, 캡션, 서술 문장을 새로 쓰고, 비어 있던 서술 문장(`null`)은 채우지 않음. 사용자가 직접 고친 문구를 남기려면 BE·FE가 그 필드의 결과를 적용하지 않음
+- 글자 수는 코드 포인트 기준이며 AI, BE(`codePointCount`), FE(`countChars`)가 같은 방식으로 셈. 여러 문자가 이어진 이모지는 여러 글자로 셈
+- 오류 코드와 HTTP 상태는 공통 규약의 오류 표
 
 ---
 
@@ -595,5 +683,4 @@ LLM 분해 실패 시. 조건을 못 뽑았으므로 BE는 날짜와 지역 필�
 | 질의 분해 출력 형식, 폴더 이름(`place_name`) 조건 포함 여부(D-3) | BE |
 | `reference_date`, `parsed`, 검색 `query`와 `candidates` 형식 변경 | BE |
 | vLLM 연결 실패 오류 코드 이름 | AI |
-| 분위기 변경 미리보기를 동기 HTTP로 유지할지 | AI, BE |
 | 진행률 규칙, 단계마다 0부터 시작하는 현재 방식 유지 여부 | FE, BE |
