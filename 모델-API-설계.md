@@ -72,7 +72,7 @@ BE는 업로드 묶음(10장)의 사본 생성이 끝날 때마다 `photos_ready
 | `DOWNLOAD_FAILED` | 작업 FAILED | 사본 다운로드 3회 재시도 실패. `detail`에 키 목록 |
 | `DECODE_FAILED` | 작업 FAILED | 이미지 디코딩 실패. `detail`에 `trip_attachment_id` 목록 |
 | `WORKER_DEAD` | 작업 FAILED | 실행 주체의 heartbeat 120초 중단 |
-| `TIMEOUT` | 작업 FAILED 또는 분위기 변경 HTTP 504 | 처리 시간 상한 초과, 정리와 스토리 모두 5분, 분위기 변경 70초 |
+| `TIMEOUT` | 작업 FAILED 또는 분위기 변경 HTTP 504 | 처리 시간 상한 초과, 정리와 스토리 모두 5분, 분위기 변경 300초 |
 | `INTERNAL_ERROR` | HTTP 500 또는 작업 FAILED | 그 외 |
 
 작업 FAILED의 오류는 결과 토픽 `FAILED` 메시지의 `error`로 전달. v1의 `DUPLICATE_TASK`(409)와 `RATE_LIMITED`(429)는 접수가 큐로 바뀌어 사용하지 않음. 동기 HTTP인 분위기 변경 미리보기만 같은 여행의 요청이 처리 중일 때 `DUPLICATE_TASK`(409)를 사용
@@ -456,7 +456,7 @@ Kafka `story-create.result`, `type: story_result`. 필드는 정리 결과와 �
 | trip_name | `string` | |
 | period | `object` | `start_date`, `end_date`, `day_label`의 N일차 계산에 사용 |
 | mood | `string` | 바꿀 분위기, 스토리 생성의 `mood`와 같은 값 |
-| blocks | `object[]` | 편집 화면에 보이는 블록 1에서 10개, `order_number` 순. 편집 중 바꾸거나 추가한 사진을 포함하고 삭제한 사진은 제외. 10개를 넘으면 422 `INVALID_REQUEST` |
+| blocks | `object[]` | 편집 화면에 보이는 블록 1에서 30개, `order_number` 순. 편집 중 바꾸거나 추가한 사진을 포함하고 삭제한 사진은 제외. 30개를 넘으면 422 `INVALID_REQUEST` |
 | blocks[].order_number | `number` | 1부터 |
 | blocks[].trip_attachment_id | `number` | |
 | blocks[].place_name | `string` | 사진이 속한 폴더 이름 |
@@ -510,8 +510,8 @@ Kafka `story-create.result`, `type: story_result`. 필드는 정리 결과와 �
 
 **처리 규칙**
 
-- 처리 시간은 사진 10장 기준 약 40초, 출력이 길거나 요청이 몰리면 60초 가까이. AI 처리 상한은 70초이고 넘으면 504 `TIMEOUT`
-- BE는 이 호출의 읽기 시간 상한을 90초 이상으로 둠. FE와 BE 사이, BE와 AI 사이의 프록시와 로드밸런서 유휴 상한도 90초 이상(클라우드 설정)
+- 처리 시간은 블록 10개 기준 약 40초에서 60초. 30개는 약 1분 35초(지금 스토리 생성 프롬프트로 잰 값, 요청이 몰리지 않을 때). 분위기 변경 프롬프트로는 다시 재며, 글이 길고 요청이 몰리면 4분 40초 가까이 걸릴 수 있음(추정). AI 처리 상한은 300초이고 넘으면 504 `TIMEOUT`
+- BE는 이 호출의 읽기 시간 상한을 320초 이상으로 둠. FE와 BE 사이, BE와 AI 사이의 프록시와 로드밸런서 유휴 상한도 320초 이상(클라우드 설정). 처리 중에는 응답 데이터가 오가지 않음
 - 같은 여행의 요청이 처리 중이면 409 `DUPLICATE_TASK`. FE는 응답을 받을 때까지 편집 화면을 잠그고, BE와 FE는 응답 전에 같은 여행으로 다시 호출하지 않음. BE가 연결을 끊어도 AI 처리는 끝날 때까지 이어짐
 - 생성 서버가 꺼져 있거나 호출 한도를 넘으면 503 `VLM_UNAVAILABLE`, 잠시 뒤 다시 시도. 스토리 생성과 같은 AI 준비 확인(BE `/ai/runpod/status`)을 거친 뒤 호출
 - 블록 수, 순서, `trip_attachment_id`가 요청과 다른 응답은 오류로 처리. 응답을 받았을 때 편집 화면의 블록이 요청과 달라졌으면 결과를 버림. 실패하면 편집 화면의 문구를 그대로 둠
