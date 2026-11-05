@@ -392,7 +392,7 @@ v1 요청 본문에 `type`, `trip_id`, `execution_id` 추가
 | `HUMOROUS` | 친근하게 | 친구에게 말하듯 편하고 다정하게 | 해요체, `ㅋㅋ`, `ㅎㅎ`, 이모지가 들어갈 수 있음 |
 | `LITERARY` | 서정적으로 | 한 편의 문학처럼 여운 있게 | `-었다` |
 
-- `EMOTIONAL`, `CALM`은 삭제. BE·FE가 값을 바꾸는 기간에도 AI는 기존 다섯 값을 모두 받고, 전환이 끝나면 세 값만 받음
+- `EMOTIONAL`, `CALM`은 삭제. BE·FE가 값을 바꾸는 기간에도 스토리 생성은 기존 다섯 값을 모두 받고, 전환이 끝나면 세 값만 받음. 분위기 변경 미리보기는 처음부터 세 값만 받음
 - 친근하게의 스토리 결과와 분위기 변경 결과에는 이모지가 들어갈 수 있음. BE는 스토리 칸을 `utf8mb4`로 저장하고 조회함
 
 ### 스토리 상태와 진행률 조회, BE → AI
@@ -455,7 +455,7 @@ Kafka `story-create.result`, `type: story_result`. 필드는 정리 결과와 �
 | --- | --- | --- |
 | trip_name | `string` | |
 | period | `object` | `start_date`, `end_date`, `day_label`의 N일차 계산에 사용 |
-| mood | `string` | 바꿀 분위기, 스토리 생성의 `mood`와 같은 값 |
+| mood | `string` | 바꿀 분위기, `PLAIN`, `HUMOROUS`, `LITERARY` 중 하나. 다른 값은 422 `INVALID_REQUEST` |
 | blocks | `object[]` | 편집 화면에 보이는 블록 1에서 30개, `order_number` 순. 편집 중 바꾸거나 추가한 사진을 포함하고 삭제한 사진은 제외. 30개를 넘으면 422 `INVALID_REQUEST` |
 | blocks[].order_number | `number` | 1부터 |
 | blocks[].trip_attachment_id | `number` | |
