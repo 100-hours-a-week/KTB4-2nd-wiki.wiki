@@ -241,6 +241,7 @@ Kafka 결과 토픽(`trip-create.result` 또는 `trip-update.result`, 요청 토
 | places | `object[]` | 장소 폴더, 재방문은 한 폴더 |
 | places[].place_id | `string` | 응답 안에서만 유효, `p1` 형식 |
 | places[].matched_trip_place_id | `number` \| `null` | 항상 null, 기존 폴더 대응 도입 시 사용 |
+| places[].place_name | `string` \| `null` | AI가 찾은 장소 이름, 1자 이상 50자 이하. 찾지 못하면 null이며, 이때는 백엔드가 폴더 좌표를 역지오코딩해 이름을 정함 |
 | places[].latitude | `number` | 폴더 기준 좌표 |
 | places[].longitude | `number` | |
 | places[].first_taken_at | `string` \| `null` | 폴더 안 첫 사진 시각, 전부 시각 없음이면 null |
@@ -275,7 +276,7 @@ Kafka 결과 토픽(`trip-create.result` 또는 `trip-update.result`, 요청 토
   "result": {
     "places": [
       {
-        "place_id": "p1", "matched_trip_place_id": null,
+        "place_id": "p1", "matched_trip_place_id": null, "place_name": "성산일출봉",
         "latitude": 33.4580, "longitude": 126.9423,
         "first_taken_at": "2026-10-12T06:14:00+09:00", "last_taken_at": "2026-10-12T07:30:00+09:00",
         "representative_attachment_id": 102,
@@ -348,7 +349,7 @@ v1 요청 본문에 `type`, `trip_id`, `execution_id` 추가
 | mood | `string` | `PLAIN`, `HUMOROUS`, `LITERARY`. 아래 분위기 값 표 |
 | places | `object[]` | 선택한 폴더 1에서 10개 |
 | places[].trip_place_id | `number` | |
-| places[].place_name | `string` | 백엔드 역지오코딩 결과 |
+| places[].place_name | `string` | 폴더 이름. 처음 값은 정리 결과의 `place_name`이고, 그 값이 null이면 백엔드 역지오코딩 결과 |
 | places[].attachments | `object[]` | 폴더의 `ACTIVE` 사진 전부, AI가 이 중에서 고름 |
 | places[].attachments[].trip_attachment_id | `number` | |
 | places[].attachments[].analyze_storage_key | `string` | |
